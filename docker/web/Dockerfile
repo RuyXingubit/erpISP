@@ -5,7 +5,7 @@ RUN flutter pub get
 COPY frontend/lib ./lib
 COPY frontend/web ./web
 COPY frontend/analysis_options.yaml ./
-RUN flutter build web --release
+RUN flutter build web --release --no-wasm-dry-run
 
 FROM caddy:2-alpine
 COPY docker/web/Caddyfile /etc/caddy/Caddyfile
