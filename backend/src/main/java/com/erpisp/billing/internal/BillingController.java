@@ -61,9 +61,16 @@ public class BillingController {
         return billingService.listInvoices(contractId, status);
     }
 
+    @GetMapping("/discounts")
+    public List<BillingService.ContractDiscountView> listDiscounts(
+            @RequestParam(required = false) UUID contractId
+    ) {
+        return billingService.listDiscounts(contractId);
+    }
+
     @PostMapping("/invoices")
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO') or hasAuthority('DEPT_FINANCEIRO')")
     public BillingService.InvoiceView createSingle(@Valid @RequestBody CreateInvoiceRequest request) {
         return billingService.createSingleInvoice(
                 request.contractId(),
@@ -74,7 +81,7 @@ public class BillingController {
     }
 
     @PostMapping("/generate-monthly")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO') or hasAuthority('DEPT_FINANCEIRO')")
     public BillingService.BatchBillingSummary generateMonthly(@Valid @RequestBody GenerateMonthlyBatchRequest request) {
         return billingService.generateMonthlyBatch(
                 YearMonth.parse(request.referenceMonth()),
@@ -83,25 +90,31 @@ public class BillingController {
     }
 
     @PostMapping("/invoices/{id}/settle-manual")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO') or hasAuthority('DEPT_FINANCEIRO')")
     public BillingService.InvoiceView settleManual(@PathVariable UUID id,
                                                    @Valid @RequestBody ManualSettleRequest request) {
         return billingService.settleManual(id, request.paymentMethod(), request.note());
     }
 
     @PostMapping("/invoices/{id}/cancel")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO') or hasAuthority('DEPT_FINANCEIRO')")
     public BillingService.InvoiceView cancelInvoice(@PathVariable UUID id,
                                                     @Valid @RequestBody CancelInvoiceRequest request) {
         return billingService.cancelInvoice(id, request.reason());
     }
 
     @PostMapping("/run-overdue-check")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO') or hasAuthority('DEPT_FINANCEIRO')")
     public BillingService.OverdueSweepSummary runOverdueCheck(
             @RequestParam(required = false) LocalDate referenceDate
     ) {
         return billingService.runOverdueSweep(referenceDate);
+    }
+
+    @PostMapping("/run-lifecycle")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO') or hasAuthority('DEPT_FINANCEIRO')")
+    public BillingService.LifecycleCycleSummary runLifecycle() {
+        return billingService.runContinuousLifecycleCycle();
     }
 
     @PostMapping("/webhooks/{gateway}")

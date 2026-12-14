@@ -18,12 +18,13 @@ class NetworkScreen extends StatefulWidget {
 }
 
 class _NetworkScreenState extends State<NetworkScreen> {
-  int _activeTab = 0; // 0: Conectados, 1: Concentradores, 2: Perfis (Admin), 3: Autenticações
+  int _activeTab = 0;
   bool _loading = true;
   List<Map<String, dynamic>> _sessions = const [];
   List<Map<String, dynamic>> _nasList = const [];
   List<Map<String, dynamic>> _profiles = const [];
   List<Map<String, dynamic>> _postAuth = const [];
+  List<Map<String, dynamic>> _events = const [];
 
   // Formulário inline: Novo Concentrador
   bool _creatingNas = false;
@@ -35,6 +36,14 @@ class _NetworkScreenState extends State<NetworkScreen> {
   final _nasTypeCtrl = TextEditingController(text: 'other');
   final _nasDescCtrl = TextEditingController();
   String _nasInitialSnapshot = '';
+
+  // Formulário inline: Novo Evento de Rede
+  bool _creatingEvent = false;
+  final _eventFormKey = GlobalKey<FormState>();
+  final _eventTitleCtrl = TextEditingController();
+  final _eventTargetCtrl = TextEditingController();
+  final _eventDescCtrl = TextEditingController();
+  String _eventInitialSnapshot = '';
 
   // Formulário inline: Editar Atributos do Perfil
   Map<String, dynamic>? _editingProfile;
@@ -53,10 +62,16 @@ class _NetworkScreenState extends State<NetworkScreen> {
         _nasDescCtrl,
       ];
 
+  List<TextEditingController> get _eventControllers => [
+        _eventTitleCtrl,
+        _eventTargetCtrl,
+        _eventDescCtrl,
+      ];
+
   @override
   void initState() {
     super.initState();
-    for (final c in _nasControllers) {
+    for (final c in [..._nasControllers, ..._eventControllers]) {
       c.addListener(_syncGuard);
     }
     _load();
@@ -65,13 +80,15 @@ class _NetworkScreenState extends State<NetworkScreen> {
   @override
   void dispose() {
     widget.guard.clear();
-    for (final c in _nasControllers) {
+    for (final c in [..._nasControllers, ..._eventControllers]) {
       c.dispose();
     }
     super.dispose();
   }
 
   String _nasSnapshot() => _nasControllers.map((c) => c.text.trim()).join('|');
+
+  String _eventSnapshot() => _eventControllers.map((c) => c.text.trim()).join('|');
 
   String _attrsSnapshot() =>
       _editingAttrs.map((a) => '${a['attribute']}:${a['op']}:${a['value']}').join('|');
@@ -82,6 +99,12 @@ class _NetworkScreenState extends State<NetworkScreen> {
       widget.guard.update(
         isDirty: _nasSnapshot() != _nasInitialSnapshot,
         onSave: _saveNas,
+        onDiscard: _closeSubFormsDirect,
+      );
+    } else if (_creatingEvent) {
+      widget.guard.update(
+        isDirty: _eventSnapshot() != _eventInitialSnapshot,
+        onSave: _saveEvent,
         onDiscard: _closeSubFormsDirect,
       );
     } else if (_editingProfile != null) {
@@ -97,6 +120,7 @@ class _NetworkScreenState extends State<NetworkScreen> {
 
   void _closeSubFormsDirect() {
     _creatingNas = false;
+    _creatingEvent = false;
     _editingProfile = null;
     _editingAttrs = [];
     _formError = null;
@@ -112,7 +136,12 @@ class _NetworkScreenState extends State<NetworkScreen> {
   }
 
   Future<void> _switchTab(int nextTab) async {
-    if (nextTab == _activeTab && !_creatingNas && _editingProfile == null) return;
+    if (nextTab == _activeTab &&
+        !_creatingNas &&
+        !_creatingEvent &&
+        _editingProfile == null) {
+      return;
+    }
     final allowed = await widget.guard.confirmNavigation(context);
     if (!allowed || !mounted) return;
     _closeSubFormsDirect();
@@ -125,6 +154,7 @@ class _NetworkScreenState extends State<NetworkScreen> {
       final api = widget.session.api;
       final sessionsRes = await api.get('/api/network/sessions') as List;
       final postAuthRes = await api.get('/api/network/post-auth') as List;
+      final eventsRes = await api.get('/api/network/events') as List;
       List<Map<String, dynamic>> nasRes = const [];
       List<Map<String, dynamic>> profilesRes = const [];
 
@@ -140,6 +170,7 @@ class _NetworkScreenState extends State<NetworkScreen> {
       setState(() {
         _sessions = sessionsRes.cast<Map<String, dynamic>>();
         _postAuth = postAuthRes.cast<Map<String, dynamic>>();
+        _events = eventsRes.cast<Map<String, dynamic>>();
         _nasList = nasRes;
         _profiles = profilesRes;
         _loading = false;
@@ -168,6 +199,27 @@ class _NetworkScreenState extends State<NetworkScreen> {
     }
   }
 
+  Future<void> _checkFirstConnections() async {
+    try {
+      final res = await widget.session.api
+          .post('/api/network/check-first-connections') as Map<String, dynamic>;
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${res['checkedContracts']} verificado(s), ${res['activatedDetected']} ativação(ões) detectada(s).',
+          ),
+        ),
+      );
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+      );
+    }
+  }
+
   void _openCreateNas() {
     _nasNameCtrl.clear();
     _nasIpCtrl.clear();
@@ -177,6 +229,7 @@ class _NetworkScreenState extends State<NetworkScreen> {
     _nasDescCtrl.clear();
     _formError = null;
     _editingProfile = null;
+    _creatingEvent = false;
     _creatingNas = true;
     _activeTab = 1;
     _nasInitialSnapshot = _nasSnapshot();
@@ -216,6 +269,63 @@ class _NetworkScreenState extends State<NetworkScreen> {
     }
   }
 
+  void _openCreateEvent() {
+    _eventTitleCtrl.clear();
+    _eventTargetCtrl.clear();
+    _eventDescCtrl.clear();
+    _formError = null;
+    _editingProfile = null;
+    _creatingNas = false;
+    _creatingEvent = true;
+    _activeTab = widget.session.isAdmin ? 4 : 3;
+    _eventInitialSnapshot = _eventSnapshot();
+    widget.guard.clear();
+    setState(() {});
+  }
+
+  Future<bool> _saveEvent() async {
+    if (!(_eventFormKey.currentState?.validate() ?? false)) return false;
+    setState(() {
+      _saving = true;
+      _formError = null;
+    });
+    try {
+      final target = _eventTargetCtrl.text.trim();
+      final desc = _eventDescCtrl.text.trim();
+      await widget.session.api.post(
+        '/api/network/events',
+        body: {
+          'title': _eventTitleCtrl.text.trim(),
+          if (target.isNotEmpty) 'affectedTarget': target,
+          if (desc.isNotEmpty) 'description': desc,
+        },
+      );
+      _closeSubFormsDirect();
+      await _load();
+      return true;
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _formError = e.toString();
+        });
+      }
+      return false;
+    }
+  }
+
+  Future<void> _resolveEvent(String eventId) async {
+    try {
+      await widget.session.api.post('/api/network/events/$eventId/resolve', body: {});
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+      );
+    }
+  }
+
   void _openProfileAttributes(Map<String, dynamic> profile) {
     final attrs = <Map<String, String>>[];
     if (profile['radiusAttributes'] is List) {
@@ -229,6 +339,7 @@ class _NetworkScreenState extends State<NetworkScreen> {
       }
     }
     _creatingNas = false;
+    _creatingEvent = false;
     _editingProfile = profile;
     _editingAttrs = attrs;
     _formError = null;
@@ -273,13 +384,15 @@ class _NetworkScreenState extends State<NetworkScreen> {
   @override
   Widget build(BuildContext context) {
     final isAdmin = widget.session.isAdmin;
-    final tabLabels = <String>[
-      'Conectados (${_sessions.length})',
-      'Concentradores (${_nasList.length})',
-      if (isAdmin) 'Perfis',
-      'Autenticações',
+    final tabs = <({String code, String label})>[
+      (code: 'sessions', label: 'Conectados (${_sessions.length})'),
+      (code: 'nas', label: 'Concentradores (${_nasList.length})'),
+      if (isAdmin) (code: 'profiles', label: 'Perfis'),
+      (code: 'postAuth', label: 'Autenticações'),
+      (code: 'events', label: 'Eventos (${_events.length})'),
     ];
-    final safeTab = _activeTab >= tabLabels.length ? 0 : _activeTab;
+    final safeTab = _activeTab >= tabs.length ? 0 : _activeTab;
+    final activeCode = tabs[safeTab].code;
 
     return Padding(
       padding: const EdgeInsets.all(24),
@@ -296,7 +409,7 @@ class _NetworkScreenState extends State<NetworkScreen> {
                 'Rede',
                 style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
               ),
-              if (!_creatingNas && _editingProfile == null)
+              if (!_creatingNas && !_creatingEvent && _editingProfile == null)
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -306,6 +419,18 @@ class _NetworkScreenState extends State<NetworkScreen> {
                       icon: const Icon(Icons.refresh, size: 18),
                       label: const Text('Atualizar'),
                     ),
+                    if (widget.session.canManageNetwork) ...[
+                      OutlinedButton.icon(
+                        onPressed: _checkFirstConnections,
+                        icon: const Icon(Icons.sync, size: 18),
+                        label: const Text('Verificar 1ª Conexão'),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: _openCreateEvent,
+                        icon: const Icon(Icons.event_note_outlined, size: 18),
+                        label: const Text('Novo Evento'),
+                      ),
+                    ],
                     if (isAdmin)
                       FilledButton.icon(
                         onPressed: _openCreateNas,
@@ -321,9 +446,9 @@ class _NetworkScreenState extends State<NetworkScreen> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              for (var i = 0; i < tabLabels.length; i++)
+              for (var i = 0; i < tabs.length; i++)
                 ChoiceChip(
-                  label: Text(tabLabels[i]),
+                  label: Text(tabs[i].label),
                   selected: safeTab == i,
                   onSelected: (_) => _switchTab(i),
                 ),
@@ -335,17 +460,19 @@ class _NetworkScreenState extends State<NetworkScreen> {
                 ? const Center(child: CircularProgressIndicator())
                 : _creatingNas
                     ? _buildCreateNasForm()
-                    : _editingProfile != null
-                        ? _buildEditProfileForm()
-                        : _buildTabContent(safeTab, isAdmin),
+                    : _creatingEvent
+                        ? _buildCreateEventForm()
+                        : _editingProfile != null
+                            ? _buildEditProfileForm()
+                            : _buildTabContent(activeCode),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildTabContent(int tabIndex, bool isAdmin) {
-    if (tabIndex == 0) {
+  Widget _buildTabContent(String tabCode) {
+    if (tabCode == 'sessions') {
       if (_sessions.isEmpty) {
         return const Center(child: Text('Nenhum cliente conectado no momento.'));
       }
@@ -379,7 +506,7 @@ class _NetworkScreenState extends State<NetworkScreen> {
       );
     }
 
-    if (tabIndex == 1) {
+    if (tabCode == 'nas') {
       if (_nasList.isEmpty) {
         return const Center(child: Text('Nenhum concentrador cadastrado.'));
       }
@@ -406,7 +533,7 @@ class _NetworkScreenState extends State<NetworkScreen> {
       );
     }
 
-    if (isAdmin && tabIndex == 2) {
+    if (tabCode == 'profiles') {
       return ListView.separated(
         itemCount: _profiles.length,
         separatorBuilder: (_, _) => const SizedBox(height: 8),
@@ -437,6 +564,65 @@ class _NetworkScreenState extends State<NetworkScreen> {
       );
     }
 
+    if (tabCode == 'events') {
+      if (_events.isEmpty) {
+        return const Center(child: Text('Nenhum evento registrado.'));
+      }
+      return ListView.separated(
+        itemCount: _events.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 8),
+        itemBuilder: (_, idx) {
+          final ev = _events[idx];
+          final isOpen = ev['status']?.toString() == 'OPEN';
+          return Card(
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              title: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  ErpTheme.statusChip(
+                    isOpen ? 'Aberto' : 'Encerrado',
+                    isOpen ? const Color(0xFFDC2626) : const Color(0xFF059669),
+                  ),
+                  Text(
+                    ev['title']?.toString() ?? '',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ],
+              ),
+              subtitle: Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (ev['affectedTarget'] != null &&
+                        ev['affectedTarget'].toString().isNotEmpty)
+                      Text('Alvo: ${ev['affectedTarget']}'),
+                    if (ev['description'] != null &&
+                        ev['description'].toString().isNotEmpty)
+                      Text(ev['description'].toString()),
+                    Text(
+                      'Início: ${ev['startedAt']}'
+                      '${ev['resolvedAt'] != null ? ' • Fim: ${ev['resolvedAt']}' : ''}',
+                      style: TextStyle(color: ErpTheme.mutedText(context), fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              trailing: (isOpen && widget.session.canManageNetwork)
+                  ? OutlinedButton(
+                      onPressed: () => _resolveEvent(ev['id'].toString()),
+                      child: const Text('Encerrar'),
+                    )
+                  : null,
+            ),
+          );
+        },
+      );
+    }
+
     if (_postAuth.isEmpty) {
       return const Center(child: Text('Nenhum registro de autenticação.'));
     }
@@ -460,6 +646,82 @@ class _NetworkScreenState extends State<NetworkScreen> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildCreateEventForm() {
+    return SingleChildScrollView(
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Form(
+                key: _eventFormKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        IconButton(
+                          onPressed: _requestCloseSubForm,
+                          icon: const Icon(Icons.arrow_back),
+                          tooltip: 'Voltar',
+                        ),
+                        const SizedBox(width: 4),
+                        const Text(
+                          'Novo Evento de Rede',
+                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    if (_formError != null) ...[
+                      ErpTheme.errorBanner(_formError!),
+                      const SizedBox(height: 12),
+                    ],
+                    TextFormField(
+                      controller: _eventTitleCtrl,
+                      decoration: const InputDecoration(labelText: 'Título / Ocorrência'),
+                      validator: (v) =>
+                          (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _eventTargetCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'OLT / POP / Concentrador afetado (opcional)',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _eventDescCtrl,
+                      decoration: const InputDecoration(labelText: 'Descrição (opcional)'),
+                      maxLines: 3,
+                    ),
+                    const SizedBox(height: 20),
+                    Row(
+                      children: [
+                        FilledButton(
+                          onPressed: _saving ? null : () => _saveEvent(),
+                          child: const Text('Salvar'),
+                        ),
+                        const SizedBox(width: 12),
+                        TextButton(
+                          onPressed: _requestCloseSubForm,
+                          child: const Text('Cancelar'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 

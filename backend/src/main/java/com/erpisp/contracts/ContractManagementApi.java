@@ -1,6 +1,8 @@
 package com.erpisp.contracts;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -15,7 +17,11 @@ public interface ContractManagementApi {
             BigDecimal monthlyPrice,
             short billingDay,
             short daysToBlockAfterDue,
-            ContractStatus status
+            ContractStatus status,
+            BillingTiming billingTiming,
+            BillingCycleMode billingCycleMode,
+            Instant activatedAt,
+            LocalDate startDate
     ) {}
 
     record ContractNetworkView(
@@ -24,11 +30,29 @@ public interface ContractManagementApi {
             String effectiveRadiusGroupCode
     ) {}
 
+    record ContractSupportView(
+            UUID contractId,
+            UUID customerId,
+            String customerName,
+            String planName,
+            short billingDay,
+            ContractStatus status,
+            String installationAddressSummary,
+            BigDecimal latitude,
+            BigDecimal longitude
+    ) {}
+
     List<ContractBillingView> listBillableContracts();
+
+    List<ContractBillingView> listActiveContractsForBilling();
+
+    List<UUID> listPendingActivationContractIds();
 
     ContractBillingView requireContractForBilling(UUID contractId);
 
     ContractNetworkView requireContractForNetwork(UUID contractId);
+
+    ContractSupportView requireContractForSupport(UUID contractId);
 
     void blockForOverdue(UUID contractId, UUID triggeringInvoiceId);
 

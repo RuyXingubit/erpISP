@@ -3,7 +3,7 @@ import '../../core/session_store.dart';
 import '../../core/theme.dart';
 import '../../core/unsaved_changes_controller.dart';
 
-enum _BillingViewMode { list, monthlyBatch, singleInvoice, settle }
+enum _BillingViewMode { list, singleInvoice, settle, discountDecision }
 
 class BillingScreen extends StatefulWidget {
   final SessionStore session;
@@ -20,19 +20,18 @@ class BillingScreen extends StatefulWidget {
 }
 
 class _BillingScreenState extends State<BillingScreen> {
+  int _activeTab = 0; // 0: Faturas, 1: Descontos
   bool _loading = true;
   String? _error;
   String? _statusFilter;
   List<Map<String, dynamic>> _invoices = const [];
+  List<Map<String, dynamic>> _discounts = const [];
+  List<Map<String, dynamic>> _pendingDiscountRequests = const [];
 
   _BillingViewMode _mode = _BillingViewMode.list;
   bool _saving = false;
   String? _formError;
   String _initialSnapshot = '';
-
-  // Lote Mensal
-  final _monthFormKey = GlobalKey<FormState>();
-  final _monthCtrl = TextEditingController();
 
   // Nova Fatura Avulsa
   List<Map<String, dynamic>> _contracts = const [];
@@ -46,6 +45,14 @@ class _BillingScreenState extends State<BillingScreen> {
   final _settleFormKey = GlobalKey<FormState>();
   final _noteCtrl = TextEditingController();
 
+  // Decisão de Desconto (Financeiro)
+  Map<String, dynamic>? _decidingDiscountRequest;
+  final _discountFormKey = GlobalKey<FormState>();
+  bool _discountApproved = true;
+  String _discountType = 'PERCENTAGE';
+  final _discountValueCtrl = TextEditingController();
+  final _discountNotesCtrl = TextEditingController();
+
   static const _filters = [
     (code: null, label: 'Todas'),
     (code: 'PENDING', label: 'Abertas'),
@@ -55,10 +62,11 @@ class _BillingScreenState extends State<BillingScreen> {
   ];
 
   List<TextEditingController> get _controllers => [
-        _monthCtrl,
         _dueCtrl,
         _amountCtrl,
         _noteCtrl,
+        _discountValueCtrl,
+        _discountNotesCtrl,
       ];
 
   @override
@@ -82,13 +90,18 @@ class _BillingScreenState extends State<BillingScreen> {
   String _snapshot() {
     return switch (_mode) {
       _BillingViewMode.list => '',
-      _BillingViewMode.monthlyBatch => _monthCtrl.text.trim(),
       _BillingViewMode.singleInvoice => [
           _selectedContractId ?? '',
           _dueCtrl.text.trim(),
           _amountCtrl.text.trim(),
         ].join('|'),
       _BillingViewMode.settle => [_paymentMethod, _noteCtrl.text.trim()].join('|'),
+      _BillingViewMode.discountDecision => [
+          _discountApproved.toString(),
+          _discountType,
+          _discountValueCtrl.text.trim(),
+          _discountNotesCtrl.text.trim(),
+        ].join('|'),
     };
   }
 
@@ -103,6 +116,7 @@ class _BillingScreenState extends State<BillingScreen> {
 
   void _closeToListDirect() {
     _mode = _BillingViewMode.list;
+    _decidingDiscountRequest = null;
     _formError = null;
     _saving = false;
     widget.guard.clear();
@@ -115,11 +129,19 @@ class _BillingScreenState extends State<BillingScreen> {
     _closeToListDirect();
   }
 
+  Future<void> _switchTab(int nextTab) async {
+    if (nextTab == _activeTab && _mode == _BillingViewMode.list) return;
+    final allowed = await widget.guard.confirmNavigation(context);
+    if (!allowed || !mounted) return;
+    _closeToListDirect();
+    setState(() => _activeTab = nextTab);
+  }
+
   Future<bool> _saveActiveForm() {
     return switch (_mode) {
-      _BillingViewMode.monthlyBatch => _saveMonthlyBatch(),
       _BillingViewMode.singleInvoice => _saveSingleInvoice(),
       _BillingViewMode.settle => _saveSettle(),
+      _BillingViewMode.discountDecision => _saveDiscountDecision(),
       _BillingViewMode.list => Future.value(true),
     };
   }
@@ -130,13 +152,34 @@ class _BillingScreenState extends State<BillingScreen> {
       _error = null;
     });
     try {
-      final res = await widget.session.api.get(
+      final api = widget.session.api;
+      final invoicesFuture = api.get(
         '/api/billing/invoices',
         query: {'status': _statusFilter},
-      ) as List;
+      );
+      final discountsFuture = api.get('/api/billing/discounts').catchError((_) => <dynamic>[]);
+      final pendingDiscountFuture = widget.session.canManageBilling
+          ? api
+              .get(
+                '/api/support/requests',
+                query: {
+                  'requestType': 'DISCOUNT',
+                  'stageStatus': 'PENDING_FINANCIAL',
+                },
+              )
+              .catchError((_) => <dynamic>[])
+          : Future.value(<dynamic>[]);
+
+      final results = await Future.wait([
+        invoicesFuture,
+        discountsFuture,
+        pendingDiscountFuture,
+      ]);
       if (!mounted) return;
       setState(() {
-        _invoices = res.cast<Map<String, dynamic>>();
+        _invoices = (results[0] as List).cast<Map<String, dynamic>>();
+        _discounts = (results[1] as List).cast<Map<String, dynamic>>();
+        _pendingDiscountRequests = (results[2] as List).cast<Map<String, dynamic>>();
         _loading = false;
       });
     } catch (e) {
@@ -145,50 +188,6 @@ class _BillingScreenState extends State<BillingScreen> {
         _error = e.toString();
         _loading = false;
       });
-    }
-  }
-
-  void _openMonthlyBatch() {
-    final now = DateTime.now();
-    _monthCtrl.text = '${now.year}-${now.month.toString().padLeft(2, '0')}';
-    _formError = null;
-    _mode = _BillingViewMode.monthlyBatch;
-    _initialSnapshot = _snapshot();
-    widget.guard.clear();
-    setState(() {});
-  }
-
-  Future<bool> _saveMonthlyBatch() async {
-    if (!(_monthFormKey.currentState?.validate() ?? false)) return false;
-    setState(() {
-      _saving = true;
-      _formError = null;
-    });
-    try {
-      final res = await widget.session.api.post(
-        '/api/billing/generate-monthly',
-        body: {'referenceMonth': _monthCtrl.text.trim()},
-      ) as Map<String, dynamic>;
-      _closeToListDirect();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              '${res['generatedCount']} fatura(s) gerada(s), ${res['skippedCount']} ignorada(s).',
-            ),
-          ),
-        );
-      }
-      await _load();
-      return true;
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _saving = false;
-          _formError = e.toString();
-        });
-      }
-      return false;
     }
   }
 
@@ -289,6 +288,61 @@ class _BillingScreenState extends State<BillingScreen> {
     }
   }
 
+  void _openDiscountDecision(Map<String, dynamic> req) {
+    _decidingDiscountRequest = req;
+    _discountApproved = true;
+    _discountType = 'PERCENTAGE';
+    _discountValueCtrl.clear();
+    _discountNotesCtrl.clear();
+    _formError = null;
+    _mode = _BillingViewMode.discountDecision;
+    _initialSnapshot = _snapshot();
+    widget.guard.clear();
+    setState(() {});
+  }
+
+  Future<bool> _saveDiscountDecision() async {
+    if (!(_discountFormKey.currentState?.validate() ?? false) ||
+        _decidingDiscountRequest == null) {
+      return false;
+    }
+    num? value;
+    if (_discountApproved) {
+      value = num.tryParse(_discountValueCtrl.text.trim().replaceAll(',', '.'));
+      if (value == null || value <= 0) {
+        setState(() => _formError = 'Informe um desconto válido maior que zero.');
+        return false;
+      }
+    }
+    setState(() {
+      _saving = true;
+      _formError = null;
+    });
+    try {
+      await widget.session.api.post(
+        '/api/support/requests/${_decidingDiscountRequest!['id']}/financial-decision',
+        body: {
+          'approved': _discountApproved,
+          if (_discountApproved) 'discountType': _discountType,
+          if (_discountApproved) 'discountValue': value,
+          if (_discountNotesCtrl.text.trim().isNotEmpty)
+            'notes': _discountNotesCtrl.text.trim(),
+        },
+      );
+      _closeToListDirect();
+      await _load();
+      return true;
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _formError = e.toString();
+        });
+      }
+      return false;
+    }
+  }
+
   Future<void> _runOverdueCheck() async {
     try {
       final res = await widget.session.api.post('/api/billing/run-overdue-check')
@@ -302,6 +356,29 @@ class _BillingScreenState extends State<BillingScreen> {
         ),
       );
       _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+      );
+    }
+  }
+
+  Future<void> _runLifecycleCycle() async {
+    try {
+      final res = await widget.session.api.post('/api/billing/run-lifecycle')
+          as Map<String, dynamic>;
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${res['overdueEventsPublished']} atraso(s), '
+            '${res['cutoffEventsPublished']} corte(s), '
+            '${res['nextInvoiceEventsPublished']} renovação(ões).',
+          ),
+        ),
+      );
+      await _load();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -329,17 +406,35 @@ class _BillingScreenState extends State<BillingScreen> {
     };
   }
 
+  String _discountStatusLabel(String status) {
+    return switch (status) {
+      'PENDING_APPLICATION' => 'Pendente',
+      'APPLIED' => 'Aplicado',
+      'CANCELED' => 'Cancelado',
+      _ => status,
+    };
+  }
+
+  Color _discountStatusColor(String status) {
+    return switch (status) {
+      'PENDING_APPLICATION' => const Color(0xFFD97706),
+      'APPLIED' => const Color(0xFF059669),
+      _ => const Color(0xFF64748B),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     return switch (_mode) {
-      _BillingViewMode.monthlyBatch => _buildMonthlyBatchForm(),
       _BillingViewMode.singleInvoice => _buildSingleInvoiceForm(),
       _BillingViewMode.settle => _buildSettleForm(),
+      _BillingViewMode.discountDecision => _buildDiscountDecisionForm(),
       _BillingViewMode.list => _buildListView(),
     };
   }
 
   Widget _buildListView() {
+    final pendingCount = _pendingDiscountRequests.length;
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -364,14 +459,15 @@ class _BillingScreenState extends State<BillingScreen> {
                       onPressed: _runOverdueCheck,
                       child: const Text('Verificar Atrasos'),
                     ),
-                    OutlinedButton(
-                      onPressed: _openSingleInvoice,
-                      child: const Text('Nova Fatura'),
+                    OutlinedButton.icon(
+                      onPressed: _runLifecycleCycle,
+                      icon: const Icon(Icons.sync, size: 18),
+                      label: const Text('Executar Rotina'),
                     ),
                     FilledButton.icon(
-                      onPressed: _openMonthlyBatch,
+                      onPressed: _openSingleInvoice,
                       icon: const Icon(Icons.add, size: 18),
-                      label: const Text('Gerar Mensalidades'),
+                      label: const Text('Nova Fatura'),
                     ),
                   ],
                 ),
@@ -380,88 +476,206 @@ class _BillingScreenState extends State<BillingScreen> {
           const SizedBox(height: 16),
           Wrap(
             spacing: 8,
+            runSpacing: 8,
             children: [
-              for (final f in _filters)
-                ChoiceChip(
-                  label: Text(f.label),
-                  selected: _statusFilter == f.code,
-                  onSelected: (_) {
-                    setState(() => _statusFilter = f.code);
-                    _load();
-                  },
+              ChoiceChip(
+                label: Text('Faturas (${_invoices.length})'),
+                selected: _activeTab == 0,
+                onSelected: (_) => _switchTab(0),
+              ),
+              ChoiceChip(
+                label: Text(
+                  pendingCount > 0 ? 'Descontos ($pendingCount pendente(s))' : 'Descontos',
                 ),
+                selected: _activeTab == 1,
+                onSelected: (_) => _switchTab(1),
+              ),
             ],
           ),
+          if (_activeTab == 0) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final f in _filters)
+                  ChoiceChip(
+                    label: Text(f.label),
+                    selected: _statusFilter == f.code,
+                    onSelected: (_) {
+                      setState(() => _statusFilter = f.code);
+                      _load();
+                    },
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 16),
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
                 : _error != null
                     ? Center(child: Text('Erro: $_error'))
-                    : _invoices.isEmpty
-                        ? const Center(child: Text('Nenhuma fatura encontrada.'))
-                        : ListView.separated(
-                            itemCount: _invoices.length,
-                            separatorBuilder: (_, _) => const SizedBox(height: 8),
-                            itemBuilder: (context, index) {
-                              final inv = _invoices[index];
-                              final status = inv['status']?.toString() ?? 'PENDING';
-                              return Card(
-                                child: ListTile(
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                    vertical: 6,
-                                  ),
-                                  title: Row(
-                                    children: [
-                                      ErpTheme.statusChip(
-                                        _statusLabel(status),
-                                        _invoiceColor(status),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Text(
-                                          '${inv['customerName']} • ${inv['planName']}',
-                                          style: const TextStyle(fontWeight: FontWeight.bold),
-                                        ),
-                                      ),
-                                      Text(
-                                        'R\$ ${inv['amount']}',
-                                        style: const TextStyle(fontWeight: FontWeight.bold),
-                                      ),
-                                    ],
-                                  ),
-                                  subtitle: Padding(
-                                    padding: const EdgeInsets.only(top: 4),
-                                    child: Text(
-                                      'Vencimento: ${inv['dueDate']}'
-                                      '${inv['manualSettlementNote'] != null ? ' • ${inv['manualSettlementNote']}' : ''}',
-                                    ),
-                                  ),
-                                  trailing: (widget.session.canManageBilling &&
-                                          (status == 'PENDING' || status == 'OVERDUE'))
-                                      ? TextButton(
-                                          onPressed: () => _openSettle(inv),
-                                          child: const Text('Dar Baixa'),
-                                        )
-                                      : null,
-                                ),
-                              );
-                            },
-                          ),
+                    : _activeTab == 0
+                        ? _buildInvoicesList()
+                        : _buildDiscountsTab(),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildMonthlyBatchForm() {
+  Widget _buildInvoicesList() {
+    if (_invoices.isEmpty) {
+      return const Center(child: Text('Nenhuma fatura encontrada.'));
+    }
+    return ListView.separated(
+      itemCount: _invoices.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final inv = _invoices[index];
+        final status = inv['status']?.toString() ?? 'PENDING';
+        final periodStart = inv['periodStart']?.toString();
+        final periodEnd = inv['periodEnd']?.toString();
+        final discountAmount = num.tryParse(inv['discountAmount']?.toString() ?? '0') ?? 0;
+        final discountSummary = inv['discountSummary']?.toString();
+        final subtitleParts = <String>[
+          'Vencimento: ${inv['dueDate']}',
+          if (periodStart != null && periodEnd != null) 'Período: $periodStart a $periodEnd',
+          if (discountAmount > 0)
+            'Desconto: R\$ ${inv['discountAmount']}${discountSummary != null ? ' ($discountSummary)' : ''}',
+          if (inv['manualSettlementNote'] != null) inv['manualSettlementNote'].toString(),
+        ];
+
+        return Card(
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 6,
+            ),
+            title: Row(
+              children: [
+                ErpTheme.statusChip(
+                  _statusLabel(status),
+                  _invoiceColor(status),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '${inv['customerName']} • ${inv['planName']}',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                Text(
+                  'R\$ ${inv['amount']}',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(subtitleParts.join(' • ')),
+            ),
+            trailing: (widget.session.canManageBilling &&
+                    (status == 'PENDING' || status == 'OVERDUE'))
+                ? TextButton(
+                    onPressed: () => _openSettle(inv),
+                    child: const Text('Dar Baixa'),
+                  )
+                : null,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildDiscountsTab() {
+    if (_pendingDiscountRequests.isEmpty && _discounts.isEmpty) {
+      return const Center(child: Text('Nenhum desconto pendente ou concedido.'));
+    }
+    return ListView(
+      children: [
+        if (_pendingDiscountRequests.isNotEmpty) ...[
+          const Text(
+            'Aguardando decisão financeira',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          for (final req in _pendingDiscountRequests)
+            Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                title: Text(
+                  '${req['customerName']} • ${req['planName']}',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: 4),
+                    Text(req['requesterNotes']?.toString() ?? ''),
+                    if (req['technicalOpinion'] != null)
+                      Text('Parecer técnico: ${req['technicalOpinion']}'),
+                    if (req['networkEventTitle'] != null)
+                      Text('Evento: ${req['networkEventTitle']}'),
+                  ],
+                ),
+                trailing: widget.session.canManageBilling
+                    ? FilledButton.tonal(
+                        onPressed: () => _openDiscountDecision(req),
+                        child: const Text('Analisar'),
+                      )
+                    : null,
+              ),
+            ),
+          const SizedBox(height: 16),
+        ],
+        const Text(
+          'Histórico de descontos',
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 8),
+        if (_discounts.isEmpty)
+          Text(
+            'Nenhum desconto concedido até o momento.',
+            style: TextStyle(color: ErpTheme.mutedText(context)),
+          )
+        else
+          for (final d in _discounts)
+            Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                leading: ErpTheme.statusChip(
+                  _discountStatusLabel(d['status']?.toString() ?? ''),
+                  _discountStatusColor(d['status']?.toString() ?? ''),
+                ),
+                title: Text(
+                  '${d['customerName']} • ${d['planName']}',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: Text(d['reason']?.toString() ?? ''),
+                trailing: Text(
+                  d['discountType'] == 'PERCENTAGE'
+                      ? '${d['discountValue']}%'
+                      : 'R\$ ${d['discountValue']}',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+      ],
+    );
+  }
+
+  Widget _buildDiscountDecisionForm() {
+    final req = _decidingDiscountRequest!;
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440),
+          constraints: const BoxConstraints(maxWidth: 520),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -473,9 +687,11 @@ class _BillingScreenState extends State<BillingScreen> {
                     tooltip: 'Voltar',
                   ),
                   const SizedBox(width: 4),
-                  const Text(
-                    'Gerar Mensalidades',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                  Expanded(
+                    child: Text(
+                      'Analisar Desconto — ${req['customerName'] ?? ''}',
+                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                    ),
                   ),
                 ],
               ),
@@ -484,7 +700,7 @@ class _BillingScreenState extends State<BillingScreen> {
                 child: Padding(
                   padding: const EdgeInsets.all(24),
                   child: Form(
-                    key: _monthFormKey,
+                    key: _discountFormKey,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -492,18 +708,68 @@ class _BillingScreenState extends State<BillingScreen> {
                           ErpTheme.errorBanner(_formError!),
                           const SizedBox(height: 12),
                         ],
+                        Text(req['requesterNotes']?.toString() ?? ''),
+                        if (req['technicalOpinion'] != null) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            'Parecer técnico: ${req['technicalOpinion']}',
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                        if (req['networkEventTitle'] != null) ...[
+                          const SizedBox(height: 4),
+                          Text('Evento: ${req['networkEventTitle']}'),
+                        ],
+                        const SizedBox(height: 12),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            _discountApproved ? 'Aprovar desconto' : 'Rejeitar desconto',
+                          ),
+                          value: _discountApproved,
+                          onChanged: (v) {
+                            setState(() => _discountApproved = v);
+                            _syncGuard();
+                          },
+                        ),
+                        if (_discountApproved) ...[
+                          const SizedBox(height: 8),
+                          DropdownButtonFormField<String>(
+                            key: ValueKey('bill_disc_type_$_discountType'),
+                            initialValue: _discountType,
+                            decoration: const InputDecoration(labelText: 'Tipo de desconto'),
+                            items: const [
+                              DropdownMenuItem(value: 'PERCENTAGE', child: Text('Percentual (%)')),
+                              DropdownMenuItem(value: 'FIXED_AMOUNT', child: Text('Valor fixo (R\$)')),
+                            ],
+                            onChanged: (v) {
+                              setState(() => _discountType = v ?? 'PERCENTAGE');
+                              _syncGuard();
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          TextFormField(
+                            controller: _discountValueCtrl,
+                            decoration: InputDecoration(
+                              labelText: _discountType == 'PERCENTAGE'
+                                  ? 'Percentual (%)'
+                                  : 'Valor (R\$)',
+                            ),
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          ),
+                        ],
+                        const SizedBox(height: 12),
                         TextFormField(
-                          controller: _monthCtrl,
-                          decoration: const InputDecoration(labelText: 'Competência (AAAA-MM)'),
-                          validator: (v) =>
-                              (v == null || v.trim().length != 7) ? 'Use AAAA-MM' : null,
+                          controller: _discountNotesCtrl,
+                          decoration: const InputDecoration(labelText: 'Observações'),
+                          maxLines: 3,
                         ),
                         const SizedBox(height: 20),
                         Row(
                           children: [
                             FilledButton(
-                              onPressed: _saving ? null : () => _saveMonthlyBatch(),
-                              child: const Text('Gerar'),
+                              onPressed: _saving ? null : () => _saveDiscountDecision(),
+                              child: Text(_discountApproved ? 'Aprovar' : 'Rejeitar'),
                             ),
                             const SizedBox(width: 12),
                             TextButton(

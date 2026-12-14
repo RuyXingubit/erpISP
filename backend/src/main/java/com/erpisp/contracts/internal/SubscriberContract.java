@@ -1,5 +1,7 @@
 package com.erpisp.contracts.internal;
 
+import com.erpisp.contracts.BillingCycleMode;
+import com.erpisp.contracts.BillingTiming;
 import com.erpisp.contracts.ContractStatus;
 import jakarta.persistence.*;
 
@@ -27,6 +29,14 @@ public class SubscriberContract {
     private short billingDay;
 
     @Enumerated(EnumType.STRING)
+    @Column(name = "billing_timing", nullable = false, length = 16)
+    private BillingTiming billingTiming = BillingTiming.POSTPAID;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "billing_cycle_mode", nullable = false, length = 16)
+    private BillingCycleMode billingCycleMode = BillingCycleMode.CLOSED_MONTH;
+
+    @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private ContractStatus status;
 
@@ -35,6 +45,9 @@ public class SubscriberContract {
 
     @Column(name = "start_date", nullable = false)
     private LocalDate startDate;
+
+    @Column(name = "activated_at")
+    private Instant activatedAt;
 
     @Column(name = "canceled_at")
     private LocalDate canceledAt;
@@ -46,15 +59,19 @@ public class SubscriberContract {
 
     public SubscriberContract(UUID id, UUID customerId, UUID installationAddressId, UUID planId,
                               short billingDay, short daysToBlockAfterDue, LocalDate startDate,
-                              ContractStatus initialStatus) {
+                              BillingTiming billingTiming, BillingCycleMode billingCycleMode,
+                              ContractStatus initialStatus, Instant activatedAt) {
         this.id = id;
         this.customerId = customerId;
         this.installationAddressId = installationAddressId;
         this.planId = planId;
         this.billingDay = billingDay;
+        this.billingTiming = billingTiming != null ? billingTiming : BillingTiming.POSTPAID;
+        this.billingCycleMode = billingCycleMode != null ? billingCycleMode : BillingCycleMode.CLOSED_MONTH;
         this.daysToBlockAfterDue = daysToBlockAfterDue;
         this.startDate = startDate != null ? startDate : LocalDate.now();
-        this.status = initialStatus != null ? initialStatus : ContractStatus.ACTIVE;
+        this.status = initialStatus != null ? initialStatus : ContractStatus.PENDING_ACTIVATION;
+        this.activatedAt = activatedAt;
         this.createdAt = Instant.now();
     }
 
@@ -63,14 +80,42 @@ public class SubscriberContract {
     public UUID getInstallationAddressId() { return installationAddressId; }
     public UUID getPlanId() { return planId; }
     public short getBillingDay() { return billingDay; }
+    public BillingTiming getBillingTiming() { return billingTiming; }
+    public BillingCycleMode getBillingCycleMode() { return billingCycleMode; }
     public ContractStatus getStatus() { return status; }
     public short getDaysToBlockAfterDue() { return daysToBlockAfterDue; }
     public LocalDate getStartDate() { return startDate; }
+    public Instant getActivatedAt() { return activatedAt; }
     public LocalDate getCanceledAt() { return canceledAt; }
     public Instant getCreatedAt() { return createdAt; }
 
-    public void activate() {
+    public boolean activateAt(Instant timestamp) {
+        if (this.status == ContractStatus.CANCELED) {
+            return false;
+        }
+        boolean firstActivation = this.activatedAt == null;
+        if (firstActivation) {
+            this.activatedAt = timestamp != null ? timestamp : Instant.now();
+        }
         this.status = ContractStatus.ACTIVE;
+        return firstActivation;
+    }
+
+    public void updateStartDate(LocalDate startDate) {
+        if (startDate != null) {
+            this.startDate = startDate;
+        }
+    }
+
+    public void updateBillingDay(short billingDay) {
+        if (billingDay < 1 || billingDay > 28) {
+            throw new IllegalArgumentException("Dia de vencimento deve estar entre 1 e 28.");
+        }
+        this.billingDay = billingDay;
+    }
+
+    public void activate() {
+        activateAt(Instant.now());
     }
 
     public void block() {

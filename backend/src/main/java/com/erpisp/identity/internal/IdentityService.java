@@ -1,10 +1,12 @@
 package com.erpisp.identity.internal;
 
+import com.erpisp.identity.UserLookupApi;
 import com.erpisp.identity.UserRole;
 import com.erpisp.settings.ProviderBrandingApi;
 import com.erpisp.shared.ActorContext;
 import com.erpisp.shared.AuditService;
 import com.erpisp.shared.BusinessException;
+import com.erpisp.shared.Department;
 import com.erpisp.shared.ResourceNotFoundException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -19,12 +21,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
-public class IdentityService {
+public class IdentityService implements UserLookupApi {
 
     private final AppUserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
@@ -60,7 +64,15 @@ public class IdentityService {
 
     public record SetupStatusResponse(boolean setupRequired) {}
     public record LoginResult(String accessToken, Instant expiresAt, UserSummary user) {}
-    public record UserSummary(UUID id, String email, String fullName, UserRole role, boolean active, Instant createdAt) {}
+    public record UserSummary(
+            UUID id,
+            String email,
+            String fullName,
+            UserRole role,
+            List<Department> departments,
+            boolean active,
+            Instant createdAt
+    ) {}
 
     @Transactional(readOnly = true)
     public SetupStatusResponse getSetupStatus() {
@@ -96,7 +108,8 @@ public class IdentityService {
                 email,
                 passwordEncoder.encode(rawPassword),
                 fullName,
-                UserRole.ADMIN
+                UserRole.ADMIN,
+                List.of(Department.values())
         );
         userRepository.save(admin);
         setupTokenManager.invalidate();
@@ -169,12 +182,19 @@ public class IdentityService {
     @Transactional(readOnly = true)
     public List<UserSummary> listAll() {
         return userRepository.findAll().stream()
+                .sorted(Comparator.comparing(AppUser::getFullName, String.CASE_INSENSITIVE_ORDER))
                 .map(IdentityService::toSummary)
                 .toList();
     }
 
     @Transactional
     public UserSummary createUser(String email, String rawPassword, String fullName, UserRole role) {
+        return createUser(email, rawPassword, fullName, role, null);
+    }
+
+    @Transactional
+    public UserSummary createUser(String email, String rawPassword, String fullName,
+                                  UserRole role, List<Department> departments) {
         if (userRepository.existsByEmailIgnoreCase(email.trim())) {
             throw new BusinessException("Já existe um operador cadastrado com este e-mail.");
         }
@@ -183,14 +203,37 @@ public class IdentityService {
                 email,
                 passwordEncoder.encode(rawPassword),
                 fullName,
-                role
+                role,
+                departments
         );
         userRepository.save(user);
         auditService.record(
                 "USER_CREATE",
                 "USER",
                 user.getId().toString(),
-                Map.of("email", user.getEmail(), "role", user.getRole().name())
+                Map.of(
+                        "email", user.getEmail(),
+                        "role", user.getRole().name(),
+                        "departments", user.getDepartmentList().stream().map(Department::name).toList()
+                )
+        );
+        return toSummary(user);
+    }
+
+    @Transactional
+    public UserSummary updateDepartments(UUID userId, List<Department> departments) {
+        AppUser user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Usuário não encontrado."));
+        user.setDepartments(departments);
+        userRepository.save(user);
+        auditService.record(
+                "USER_DEPARTMENTS_CHANGE",
+                "USER",
+                user.getId().toString(),
+                Map.of(
+                        "email", user.getEmail(),
+                        "departments", user.getDepartmentList().stream().map(Department::name).toList()
+                )
         );
         return toSummary(user);
     }
@@ -210,9 +253,28 @@ public class IdentityService {
         return toSummary(user);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<OperatorInfo> findActiveOperator(UUID id) {
+        return userRepository.findById(id)
+                .filter(AppUser::isActive)
+                .map(IdentityService::toOperatorInfo);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<OperatorInfo> listActiveOperators() {
+        return userRepository.findAll().stream()
+                .filter(AppUser::isActive)
+                .sorted(Comparator.comparing(AppUser::getFullName, String.CASE_INSENSITIVE_ORDER))
+                .map(IdentityService::toOperatorInfo)
+                .toList();
+    }
+
     private LoginResult issueTokenForUser(AppUser user) {
         Instant now = Instant.now();
         Instant expiresAt = now.plus(Duration.ofMinutes(jwtExpirationMinutes));
+        List<String> deptNames = user.getDepartmentList().stream().map(Department::name).toList();
 
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
         JwtClaimsSet claims = JwtClaimsSet.builder()
@@ -223,6 +285,7 @@ public class IdentityService {
                 .claim("email", user.getEmail())
                 .claim("name", user.getFullName())
                 .claim("role", user.getRole().name())
+                .claim("departments", deptNames)
                 .build();
 
         String token = jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
@@ -230,6 +293,18 @@ public class IdentityService {
     }
 
     private static UserSummary toSummary(AppUser u) {
-        return new UserSummary(u.getId(), u.getEmail(), u.getFullName(), u.getRole(), u.isActive(), u.getCreatedAt());
+        return new UserSummary(
+                u.getId(),
+                u.getEmail(),
+                u.getFullName(),
+                u.getRole(),
+                u.getDepartmentList(),
+                u.isActive(),
+                u.getCreatedAt()
+        );
+    }
+
+    private static OperatorInfo toOperatorInfo(AppUser u) {
+        return new OperatorInfo(u.getId(), u.getFullName(), u.getEmail(), u.getRole(), u.getDepartmentList());
     }
 }

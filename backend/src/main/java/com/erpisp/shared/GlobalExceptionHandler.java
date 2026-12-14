@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
+
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
@@ -43,6 +45,16 @@ public class GlobalExceptionHandler {
             fieldErrors.putIfAbsent(fe.getField(), fe.getDefaultMessage());
         }
         pd.setProperty("errors", fieldErrors);
+        return pd;
+    }
+
+    @ExceptionHandler(ObjectOptimisticLockingFailureException.class)
+    public ProblemDetail handleOptimisticLock(ObjectOptimisticLockingFailureException ex) {
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(
+                HttpStatus.CONFLICT,
+                "Este registro foi assumido ou alterado por outro operador. Atualize a tela."
+        );
+        pd.setTitle("Conflito de concorrência");
         return pd;
     }
 

@@ -19,8 +19,23 @@ public class Invoice {
     @Column(name = "contract_id", nullable = false)
     private UUID contractId;
 
+    @Column(name = "period_start")
+    private LocalDate periodStart;
+
+    @Column(name = "period_end")
+    private LocalDate periodEnd;
+
     @Column(name = "due_date", nullable = false)
     private LocalDate dueDate;
+
+    @Column(name = "gross_amount", nullable = false, precision = 10, scale = 2)
+    private BigDecimal grossAmount;
+
+    @Column(name = "discount_amount", nullable = false, precision = 10, scale = 2)
+    private BigDecimal discountAmount = BigDecimal.ZERO;
+
+    @Column(name = "discount_summary", length = 255)
+    private String discountSummary;
 
     @Column(nullable = false, precision = 10, scale = 2)
     private BigDecimal amount;
@@ -57,17 +72,34 @@ public class Invoice {
     protected Invoice() {}
 
     public Invoice(UUID id, UUID contractId, LocalDate dueDate, BigDecimal amount) {
+        this(id, contractId, null, null, dueDate, amount, amount, BigDecimal.ZERO, null, LocalDate.now());
+    }
+
+    public Invoice(UUID id, UUID contractId, LocalDate periodStart, LocalDate periodEnd,
+                   LocalDate dueDate, BigDecimal grossAmount, BigDecimal netAmount,
+                   BigDecimal discountAmount, String discountSummary, LocalDate referenceToday) {
         this.id = id;
         this.contractId = contractId;
+        this.periodStart = periodStart;
+        this.periodEnd = periodEnd;
         this.dueDate = dueDate;
-        this.amount = amount;
-        this.status = dueDate.isBefore(LocalDate.now()) ? InvoiceStatus.OVERDUE : InvoiceStatus.PENDING;
+        this.grossAmount = grossAmount;
+        this.amount = netAmount;
+        this.discountAmount = discountAmount != null ? discountAmount : BigDecimal.ZERO;
+        this.discountSummary = discountSummary;
+        LocalDate today = referenceToday != null ? referenceToday : LocalDate.now();
+        this.status = dueDate.isBefore(today) ? InvoiceStatus.OVERDUE : InvoiceStatus.PENDING;
         this.createdAt = Instant.now();
     }
 
     public UUID getId() { return id; }
     public UUID getContractId() { return contractId; }
+    public LocalDate getPeriodStart() { return periodStart; }
+    public LocalDate getPeriodEnd() { return periodEnd; }
     public LocalDate getDueDate() { return dueDate; }
+    public BigDecimal getGrossAmount() { return grossAmount; }
+    public BigDecimal getDiscountAmount() { return discountAmount; }
+    public String getDiscountSummary() { return discountSummary; }
     public BigDecimal getAmount() { return amount; }
     public InvoiceStatus getStatus() { return status; }
     public Instant getPaidAt() { return paidAt; }

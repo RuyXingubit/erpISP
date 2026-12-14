@@ -1,7 +1,7 @@
 package com.erpisp.contracts;
 
 public enum ContractStatus {
-    DRAFT,
+    PENDING_ACTIVATION,
     ACTIVE,
     BLOCKED,
     CANCELED

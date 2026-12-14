@@ -1,6 +1,7 @@
 package com.erpisp.network.internal;
 
 import com.erpisp.network.AuthMode;
+import com.erpisp.network.NetworkEventStatus;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -9,6 +10,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -50,8 +52,20 @@ public class NetworkController {
 
     public record DisconnectRequest(@NotBlank String username) {}
 
+    public record CreateNetworkEventRequest(
+            @NotBlank(message = "Informe o título do evento") String title,
+            String description,
+            String affectedTarget,
+            Instant startedAt,
+            Instant resolvedAt,
+            String source,
+            String externalRef
+    ) {}
+
+    public record ResolveNetworkEventRequest(Instant resolvedAt) {}
+
     @GetMapping("/nas")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPORTE')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPORTE') or hasAuthority('DEPT_TECNICO')")
     public List<NetworkService.NasView> listNas() {
         return networkService.listNasDevices();
     }
@@ -93,7 +107,7 @@ public class NetworkController {
     }
 
     @PutMapping("/contracts/{contractId}/credential")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPORTE')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPORTE') or hasAuthority('DEPT_TECNICO')")
     public NetworkService.CredentialView upsertCredential(@PathVariable UUID contractId,
                                                           @Valid @RequestBody UpsertCredentialRequest request) {
         return networkService.upsertCredential(
@@ -121,8 +135,45 @@ public class NetworkController {
     }
 
     @PostMapping("/sessions/disconnect")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPORTE')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPORTE') or hasAuthority('DEPT_TECNICO')")
     public NetworkService.DisconnectSummary disconnect(@Valid @RequestBody DisconnectRequest request) {
         return networkService.disconnectUserSessions(request.username());
+    }
+
+    @GetMapping("/events")
+    public List<NetworkService.NetworkEventView> listEvents(
+            @RequestParam(required = false) NetworkEventStatus status
+    ) {
+        return networkService.listNetworkEvents(status);
+    }
+
+    @PostMapping("/events")
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPORTE') or hasAuthority('DEPT_TECNICO')")
+    public NetworkService.NetworkEventView createEvent(@Valid @RequestBody CreateNetworkEventRequest request) {
+        return networkService.createNetworkEvent(
+                request.title(),
+                request.description(),
+                request.affectedTarget(),
+                request.startedAt(),
+                request.resolvedAt(),
+                request.source(),
+                request.externalRef()
+        );
+    }
+
+    @PostMapping("/events/{id}/resolve")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPORTE') or hasAuthority('DEPT_TECNICO')")
+    public NetworkService.NetworkEventView resolveEvent(
+            @PathVariable UUID id,
+            @RequestBody(required = false) ResolveNetworkEventRequest request
+    ) {
+        return networkService.resolveNetworkEvent(id, request != null ? request.resolvedAt() : null);
+    }
+
+    @PostMapping("/check-first-connections")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPORTE') or hasAuthority('DEPT_TECNICO')")
+    public NetworkService.FirstConnectionSweepSummary checkFirstConnections() {
+        return networkService.detectFirstConnections();
     }
 }

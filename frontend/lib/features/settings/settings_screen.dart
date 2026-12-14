@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/branding_store.dart';
 import '../../core/logo_picker_helper.dart';
@@ -20,6 +21,13 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  static const List<({String code, String label})> _allDepartments = [
+    (code: 'ATENDIMENTO', label: 'Atendimento'),
+    (code: 'TECNICO', label: 'Técnico'),
+    (code: 'FINANCEIRO', label: 'Financeiro'),
+    (code: 'RETENCAO', label: 'Retenção'),
+  ];
+
   int _activeTab = 0; // 0: Provedor, 1: Usuários, 2: Auditoria
   bool _loadingAdminData = false;
   List<Map<String, dynamic>> _users = const [];
@@ -43,8 +51,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _userEmailCtrl = TextEditingController();
   final _userPassCtrl = TextEditingController();
   String _userRole = 'SUPORTE';
+  Set<String> _userDepartments = {'ATENDIMENTO', 'TECNICO'};
   bool _savingUser = false;
   String? _userError;
+
+  Set<String> _defaultDepartmentsForRole(String role) {
+    return switch (role) {
+      'ADMIN' => {'ATENDIMENTO', 'TECNICO', 'FINANCEIRO', 'RETENCAO'},
+      'FINANCEIRO' => {'FINANCEIRO'},
+      _ => {'ATENDIMENTO', 'TECNICO'},
+    };
+  }
 
   @override
   void initState() {
@@ -84,7 +101,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return _userNameCtrl.text.trim().isNotEmpty ||
         _userEmailCtrl.text.trim().isNotEmpty ||
         _userPassCtrl.text.isNotEmpty ||
-        _userRole != 'SUPORTE';
+        _userRole != 'SUPORTE' ||
+        !setEquals(_userDepartments, {'ATENDIMENTO', 'TECNICO'});
   }
 
   void _syncGuard() {
@@ -197,6 +215,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _userEmailCtrl.clear();
     _userPassCtrl.clear();
     _userRole = 'SUPORTE';
+    _userDepartments = _defaultDepartmentsForRole('SUPORTE');
     _userError = null;
     setState(() => _creatingUser = true);
     _syncGuard();
@@ -219,6 +238,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!(_userFormKey.currentState?.validate() ?? false)) {
       return false;
     }
+    if (_userRole != 'ADMIN' && _userDepartments.isEmpty) {
+      setState(() => _userError = 'Selecione ao menos um setor.');
+      return false;
+    }
     setState(() {
       _savingUser = true;
       _userError = null;
@@ -231,6 +254,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           'email': _userEmailCtrl.text.trim(),
           'password': _userPassCtrl.text,
           'role': _userRole,
+          'departments': _userDepartments.toList(),
         },
       );
       _closeUserFormWithoutGuard();
@@ -548,9 +572,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         DropdownMenuItem(value: 'ADMIN', child: Text('Administrador')),
                       ],
                       onChanged: (v) {
-                        _userRole = v ?? 'SUPORTE';
+                        setState(() {
+                          _userRole = v ?? 'SUPORTE';
+                          _userDepartments = _defaultDepartmentsForRole(_userRole);
+                        });
                         _syncGuard();
                       },
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Setores de Atuação',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final dept in _allDepartments)
+                          FilterChip(
+                            label: Text(dept.label),
+                            selected:
+                                _userRole == 'ADMIN' || _userDepartments.contains(dept.code),
+                            onSelected: _userRole == 'ADMIN'
+                                ? null
+                                : (selected) {
+                                    setState(() {
+                                      if (selected) {
+                                        _userDepartments = {..._userDepartments, dept.code};
+                                      } else {
+                                        _userDepartments = {..._userDepartments}
+                                          ..remove(dept.code);
+                                      }
+                                    });
+                                    _syncGuard();
+                                  },
+                          ),
+                      ],
                     ),
                     const SizedBox(height: 20),
                     Row(
@@ -576,6 +634,92 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Future<void> _openEditDepartmentsDialog(Map<String, dynamic> user) async {
+    final current = ((user['departments'] as List?) ?? const [])
+        .map((e) => e.toString())
+        .toSet();
+    final selected = <String>{...current};
+    String? dialogError;
+    bool saving = false;
+
+    final updated = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) => AlertDialog(
+          title: Text('Setores — ${user['fullName']}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (dialogError != null) ...[
+                ErpTheme.errorBanner(dialogError!),
+                const SizedBox(height: 10),
+              ],
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final dept in _allDepartments)
+                    FilterChip(
+                      label: Text(dept.label),
+                      selected: selected.contains(dept.code),
+                      onSelected: saving
+                          ? null
+                          : (isOn) {
+                              setDialogState(() {
+                                dialogError = null;
+                                if (isOn) {
+                                  selected.add(dept.code);
+                                } else {
+                                  selected.remove(dept.code);
+                                }
+                              });
+                            },
+                    ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.of(dialogCtx).pop(false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (selected.isEmpty) {
+                        setDialogState(() => dialogError = 'Selecione ao menos um setor.');
+                        return;
+                      }
+                      setDialogState(() => saving = true);
+                      try {
+                        await widget.session.api.patch(
+                          '/api/users/${user['id']}/departments',
+                          body: {'departments': selected.toList()},
+                        );
+                        if (dialogCtx.mounted) {
+                          Navigator.of(dialogCtx).pop(true);
+                        }
+                      } catch (e) {
+                        setDialogState(() {
+                          saving = false;
+                          dialogError = e.toString();
+                        });
+                      }
+                    },
+              child: const Text('Salvar'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (updated == true) {
+      await _loadUsersAndLogs();
+    }
+  }
+
   Widget _buildUsersList() {
     if (_loadingAdminData) {
       return const Center(child: CircularProgressIndicator());
@@ -586,24 +730,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
       itemBuilder: (_, idx) {
         final u = _users[idx];
         final active = u['active'] == true;
+        final isAdminUser = u['role']?.toString() == 'ADMIN';
+        final depts = ((u['departments'] as List?) ?? const [])
+            .map((e) => SessionStore.departmentLabel(e.toString()))
+            .toList();
         return Card(
           child: ListTile(
             title: Text(
               '${u['fullName']} (${u['email']})',
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
-            subtitle: Text(u['role']?.toString() ?? ''),
-            trailing: Switch(
-              value: active,
-              onChanged: u['id'].toString() == widget.session.user?.id
-                  ? null
-                  : (val) async {
-                      await widget.session.api.patch(
-                        '/api/users/${u['id']}/status',
-                        body: {'active': val},
-                      );
-                      _loadUsersAndLogs();
-                    },
+            subtitle: Text(
+              '${u['role'] ?? ''}${depts.isNotEmpty ? ' • ${depts.join(', ')}' : ''}',
+            ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!isAdminUser)
+                  TextButton(
+                    onPressed: () => _openEditDepartmentsDialog(u),
+                    child: const Text('Setores'),
+                  ),
+                Switch(
+                  value: active,
+                  onChanged: u['id'].toString() == widget.session.user?.id
+                      ? null
+                      : (val) async {
+                          await widget.session.api.patch(
+                            '/api/users/${u['id']}/status',
+                            body: {'active': val},
+                          );
+                          _loadUsersAndLogs();
+                        },
+                ),
+              ],
             ),
           ),
         );

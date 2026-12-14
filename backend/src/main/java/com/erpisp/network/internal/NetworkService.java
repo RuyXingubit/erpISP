@@ -1,14 +1,21 @@
 package com.erpisp.network.internal;
 
+import com.erpisp.contracts.ContractFirstConnectionDetectedEvent;
 import com.erpisp.contracts.ContractManagementApi;
 import com.erpisp.contracts.ContractRadiusStateEvent;
+import com.erpisp.contracts.ContractStatus;
 import com.erpisp.contracts.PlanRadiusSyncedEvent;
 import com.erpisp.network.AuthMode;
+import com.erpisp.network.NetworkEventLookupApi;
+import com.erpisp.network.NetworkEventStatus;
+import com.erpisp.shared.ActorContext;
 import com.erpisp.shared.AuditService;
 import com.erpisp.shared.BusinessException;
 import com.erpisp.shared.ResourceNotFoundException;
 import com.erpisp.shared.SecretCryptoService;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.modulith.events.ApplicationModuleListener;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -16,30 +23,39 @@ import java.time.Instant;
 import java.util.*;
 
 @Service
-public class NetworkService {
+public class NetworkService implements NetworkEventLookupApi {
 
     private final NasDeviceRepository nasRepository;
     private final AccessCredentialRepository credentialRepository;
+    private final NetworkEventRepository networkEventRepository;
     private final RadiusSqlRepository radiusSqlRepository;
     private final RadiusDisconnectClient disconnectClient;
     private final ContractManagementApi contractManagementApi;
     private final SecretCryptoService cryptoService;
+    private final ActorContext actorContext;
     private final AuditService auditService;
+    private final ApplicationEventPublisher eventPublisher;
 
     public NetworkService(NasDeviceRepository nasRepository,
                           AccessCredentialRepository credentialRepository,
+                          NetworkEventRepository networkEventRepository,
                           RadiusSqlRepository radiusSqlRepository,
                           RadiusDisconnectClient disconnectClient,
                           ContractManagementApi contractManagementApi,
                           SecretCryptoService cryptoService,
-                          AuditService auditService) {
+                          ActorContext actorContext,
+                          AuditService auditService,
+                          ApplicationEventPublisher eventPublisher) {
         this.nasRepository = nasRepository;
         this.credentialRepository = credentialRepository;
+        this.networkEventRepository = networkEventRepository;
         this.radiusSqlRepository = radiusSqlRepository;
         this.disconnectClient = disconnectClient;
         this.contractManagementApi = contractManagementApi;
         this.cryptoService = cryptoService;
+        this.actorContext = actorContext;
         this.auditService = auditService;
+        this.eventPublisher = eventPublisher;
     }
 
     public record NasView(
@@ -71,6 +87,22 @@ public class NetworkService {
             List<String> details
     ) {}
 
+    public record NetworkEventView(
+            UUID id,
+            String title,
+            String description,
+            String affectedTarget,
+            Instant startedAt,
+            Instant resolvedAt,
+            NetworkEventStatus status,
+            String source,
+            String externalRef,
+            String createdByEmail,
+            Instant createdAt
+    ) {}
+
+    public record FirstConnectionSweepSummary(int checkedContracts, int activatedDetected) {}
+
     @ApplicationModuleListener
     public void onPlanRadiusSynced(PlanRadiusSyncedEvent event) {
         radiusSqlRepository.syncGroupAttributes(event.groupCode(), event.attributes());
@@ -92,6 +124,100 @@ public class NetworkService {
             );
             disconnectActiveSessionsInternal(cred.getUsername());
         });
+    }
+
+    @Scheduled(
+            fixedDelayString = "${erp.network.first-connection-poll-ms:15000}",
+            initialDelayString = "${erp.network.first-connection-initial-delay-ms:10000}"
+    )
+    @Transactional
+    public FirstConnectionSweepSummary detectFirstConnections() {
+        List<UUID> pendingContractIds = contractManagementApi.listPendingActivationContractIds();
+        if (pendingContractIds.isEmpty()) {
+            return new FirstConnectionSweepSummary(0, 0);
+        }
+        List<AccessCredential> credentials = credentialRepository.findByContractIdInAndEnabledTrue(pendingContractIds);
+        int activated = 0;
+        for (AccessCredential cred : credentials) {
+            Optional<Instant> firstConn = radiusSqlRepository.findEarliestConnectionSince(
+                    cred.getUsername(),
+                    cred.getCreatedAt()
+            );
+            if (firstConn.isPresent()) {
+                eventPublisher.publishEvent(new ContractFirstConnectionDetectedEvent(
+                        cred.getContractId(),
+                        cred.getUsername(),
+                        firstConn.get()
+                ));
+                activated++;
+            }
+        }
+        return new FirstConnectionSweepSummary(credentials.size(), activated);
+    }
+
+    @Transactional(readOnly = true)
+    public List<NetworkEventView> listNetworkEvents(NetworkEventStatus status) {
+        List<NetworkEvent> list = status != null
+                ? networkEventRepository.findByStatusOrderByStartedAtDesc(status)
+                : networkEventRepository.findAllByOrderByStartedAtDesc();
+        return list.stream().map(NetworkService::toNetworkEventView).toList();
+    }
+
+    @Transactional
+    public NetworkEventView createNetworkEvent(String title, String description, String affectedTarget,
+                                                 Instant startedAt, Instant resolvedAt,
+                                                 String source, String externalRef) {
+        String actorEmail = actorContext.currentActor().email();
+        NetworkEvent entity = new NetworkEvent(
+                UUID.randomUUID(),
+                title,
+                description,
+                affectedTarget,
+                startedAt,
+                resolvedAt,
+                source,
+                externalRef,
+                actorEmail
+        );
+        networkEventRepository.save(entity);
+        auditService.record(
+                "NETWORK_EVENT_CREATE",
+                "NETWORK_EVENT",
+                entity.getId().toString(),
+                Map.of("title", entity.getTitle(), "status", entity.getStatus().name())
+        );
+        return toNetworkEventView(entity);
+    }
+
+    @Transactional
+    public NetworkEventView resolveNetworkEvent(UUID id, Instant resolvedAt) {
+        NetworkEvent entity = networkEventRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Evento de rede não encontrado."));
+        entity.resolve(resolvedAt);
+        networkEventRepository.save(entity);
+        auditService.record(
+                "NETWORK_EVENT_RESOLVE",
+                "NETWORK_EVENT",
+                entity.getId().toString(),
+                Map.of("title", entity.getTitle(), "resolvedAt", entity.getResolvedAt().toString())
+        );
+        return toNetworkEventView(entity);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<NetworkEventSummary> findEvent(UUID id) {
+        if (id == null) {
+            return Optional.empty();
+        }
+        return networkEventRepository.findById(id).map(e -> new NetworkEventSummary(
+                e.getId(),
+                e.getTitle(),
+                e.getAffectedTarget(),
+                e.getStatus(),
+                e.getStartedAt(),
+                e.getResolvedAt()
+        ));
     }
 
     @Transactional(readOnly = true)
@@ -238,6 +364,13 @@ public class NetworkService {
                 saved.isEnabled()
         );
 
+        if (contract.status() == ContractStatus.PENDING_ACTIVATION && saved.isEnabled()) {
+            radiusSqlRepository.findEarliestConnectionSince(saved.getUsername(), saved.getCreatedAt())
+                    .ifPresent(ts -> eventPublisher.publishEvent(
+                            new ContractFirstConnectionDetectedEvent(contractId, saved.getUsername(), ts)
+                    ));
+        }
+
         auditService.record(
                 "ACCESS_CREDENTIAL_UPSERT",
                 "CONTRACT",
@@ -306,6 +439,22 @@ public class NetworkService {
                 n.getDescription(),
                 n.isActive(),
                 n.getCreatedAt()
+        );
+    }
+
+    private static NetworkEventView toNetworkEventView(NetworkEvent e) {
+        return new NetworkEventView(
+                e.getId(),
+                e.getTitle(),
+                e.getDescription(),
+                e.getAffectedTarget(),
+                e.getStartedAt(),
+                e.getResolvedAt(),
+                e.getStatus(),
+                e.getSource(),
+                e.getExternalRef(),
+                e.getCreatedByEmail(),
+                e.getCreatedAt()
         );
     }
 

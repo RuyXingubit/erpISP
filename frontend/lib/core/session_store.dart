@@ -8,20 +8,35 @@ class UserProfile {
   final String email;
   final String fullName;
   final String role;
+  final List<String> departments;
 
   const UserProfile({
     required this.id,
     required this.email,
     required this.fullName,
     required this.role,
+    this.departments = const [],
   });
 
   factory UserProfile.fromJson(Map<String, dynamic> json) {
+    final role = json['role']?.toString() ?? 'SUPORTE';
+    final rawDepts = json['departments'];
+    final List<String> parsedDepts;
+    if (rawDepts is List) {
+      parsedDepts = rawDepts.map((e) => e.toString()).toList();
+    } else {
+      parsedDepts = switch (role) {
+        'ADMIN' => const ['ATENDIMENTO', 'TECNICO', 'FINANCEIRO', 'RETENCAO'],
+        'FINANCEIRO' => const ['FINANCEIRO'],
+        _ => const ['ATENDIMENTO', 'TECNICO'],
+      };
+    }
     return UserProfile(
       id: json['id'].toString(),
       email: json['email']?.toString() ?? '',
       fullName: json['fullName']?.toString() ?? '',
-      role: json['role']?.toString() ?? 'SUPORTE',
+      role: role,
+      departments: parsedDepts,
     );
   }
 }
@@ -52,9 +67,30 @@ class SessionStore extends ChangeNotifier {
   bool get isCheckingSetup => _checkingSetup;
   bool get setupRequired => _setupRequired;
 
+  static String departmentLabel(String code) {
+    return switch (code) {
+      'ATENDIMENTO' => 'Atendimento',
+      'TECNICO' => 'Técnico',
+      'FINANCEIRO' => 'Financeiro',
+      'RETENCAO' => 'Retenção',
+      _ => code,
+    };
+  }
+
   bool get isAdmin => _user?.role == 'ADMIN';
-  bool get canManageBilling => _user?.role == 'ADMIN' || _user?.role == 'FINANCEIRO';
-  bool get canManageNetwork => _user?.role == 'ADMIN' || _user?.role == 'SUPORTE';
+  bool hasDepartment(String dept) =>
+      isAdmin || (_user?.departments.contains(dept) ?? false);
+  bool get canManageBilling =>
+      isAdmin || _user?.role == 'FINANCEIRO' || hasDepartment('FINANCEIRO');
+  bool get canManageNetwork =>
+      isAdmin || _user?.role == 'SUPORTE' || hasDepartment('TECNICO');
+  bool get canManageRetention => isAdmin || hasDepartment('RETENCAO');
+
+  String get departmentsLabel {
+    final list = _user?.departments ?? const [];
+    if (list.isEmpty) return _user?.role ?? '';
+    return list.map(departmentLabel).join(', ');
+  }
 
   Future<void> initialize() async {
     _checkingSetup = true;

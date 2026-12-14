@@ -38,7 +38,9 @@ class _ContractsScreenState extends State<ContractsScreen> {
   String? _selectedPlanId;
   final _billingDayCtrl = TextEditingController(text: '10');
   final _blockDaysCtrl = TextEditingController(text: '5');
-  bool _activateNow = true;
+  String _billingTiming = 'POSTPAID';
+  String _billingCycleMode = 'CLOSED_MONTH';
+  bool _activateNow = false;
 
   // Acesso (PPPoE / IPoE)
   Map<String, dynamic>? _targetContract;
@@ -91,6 +93,8 @@ class _ContractsScreenState extends State<ContractsScreen> {
           _selectedPlanId ?? '',
           _billingDayCtrl.text.trim(),
           _blockDaysCtrl.text.trim(),
+          _billingTiming,
+          _billingCycleMode,
           _activateNow.toString(),
         ].join('|'),
       _ContractViewMode.credential => [
@@ -186,7 +190,9 @@ class _ContractsScreenState extends State<ContractsScreen> {
     _selectedPlanId = plans.first['id'].toString();
     _billingDayCtrl.text = '10';
     _blockDaysCtrl.text = '5';
-    _activateNow = true;
+    _billingTiming = 'POSTPAID';
+    _billingCycleMode = 'CLOSED_MONTH';
+    _activateNow = false;
     _formError = null;
 
     _mode = _ContractViewMode.createContract;
@@ -213,6 +219,8 @@ class _ContractsScreenState extends State<ContractsScreen> {
           'planId': _selectedPlanId,
           'billingDay': int.tryParse(_billingDayCtrl.text.trim()) ?? 10,
           'daysToBlockAfterDue': int.tryParse(_blockDaysCtrl.text.trim()) ?? 5,
+          'billingTiming': _billingTiming,
+          'billingCycleMode': _billingCycleMode,
           'activateImmediately': _activateNow,
         },
       );
@@ -335,6 +343,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
     return switch (status) {
       'ACTIVE' => 'Ativo',
       'BLOCKED' => 'Bloqueado',
+      'PENDING_ACTIVATION' => 'Aguardando Conexão',
       'DRAFT' => 'Rascunho',
       'CANCELED' => 'Cancelado',
       _ => status,
@@ -345,9 +354,28 @@ class _ContractsScreenState extends State<ContractsScreen> {
     return switch (status) {
       'ACTIVE' => const Color(0xFF059669),
       'BLOCKED' => const Color(0xFFDC2626),
-      'DRAFT' => const Color(0xFFD97706),
+      'PENDING_ACTIVATION' || 'DRAFT' => const Color(0xFFD97706),
       _ => const Color(0xFF64748B),
     };
+  }
+
+  String _timingLabel(String? timing) {
+    return timing == 'PREPAID' ? 'Pré-pago' : 'Pós-pago';
+  }
+
+  String _cycleModeLabel(String? mode) {
+    return mode == 'OPEN_MONTH' ? 'Mês aberto' : 'Mês fechado';
+  }
+
+  String _formatDateTime(String? raw) {
+    if (raw == null || raw.isEmpty) return '';
+    final dt = DateTime.tryParse(raw)?.toLocal();
+    if (dt == null) return raw;
+    final dd = dt.day.toString().padLeft(2, '0');
+    final mm = dt.month.toString().padLeft(2, '0');
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final min = dt.minute.toString().padLeft(2, '0');
+    return '$dd/$mm/${dt.year} $hh:$min';
   }
 
   @override
@@ -394,7 +422,11 @@ class _ContractsScreenState extends State<ContractsScreen> {
                             separatorBuilder: (_, _) => const SizedBox(height: 8),
                             itemBuilder: (context, index) {
                               final c = _contracts[index];
-                              final status = c['status']?.toString() ?? 'DRAFT';
+                              final status = c['status']?.toString() ?? 'PENDING_ACTIVATION';
+                              final activatedAt = _formatDateTime(c['activatedAt']?.toString());
+                              final regimeSummary =
+                                  '${_timingLabel(c['billingTiming']?.toString())} • ${_cycleModeLabel(c['billingCycleMode']?.toString())}'
+                                  '${activatedAt.isNotEmpty ? ' • Ativado em $activatedAt' : ''}';
                               return Card(
                                 child: Padding(
                                   padding: const EdgeInsets.all(16),
@@ -431,6 +463,14 @@ class _ContractsScreenState extends State<ContractsScreen> {
                                           fontSize: 13,
                                         ),
                                       ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        regimeSummary,
+                                        style: TextStyle(
+                                          color: ErpTheme.mutedText(context),
+                                          fontSize: 12,
+                                        ),
+                                      ),
                                       const SizedBox(height: 10),
                                       Wrap(
                                         spacing: 8,
@@ -443,12 +483,22 @@ class _ContractsScreenState extends State<ContractsScreen> {
                                               icon: const Icon(Icons.key_outlined, size: 16),
                                               label: const Text('Acesso'),
                                             ),
-                                          if (status == 'DRAFT')
+                                          if (status == 'PENDING_ACTIVATION' || status == 'DRAFT')
                                             FilledButton.tonal(
                                               onPressed: () async {
-                                                await widget.session.api
-                                                    .post('/api/contracts/${c['id']}/activate');
-                                                _load();
+                                                try {
+                                                  await widget.session.api
+                                                      .post('/api/contracts/${c['id']}/activate');
+                                                  _load();
+                                                } catch (e) {
+                                                  if (!context.mounted) return;
+                                                  ScaffoldMessenger.of(context).showSnackBar(
+                                                    SnackBar(
+                                                      content: Text(e.toString()),
+                                                      backgroundColor: Colors.red,
+                                                    ),
+                                                  );
+                                                }
                                               },
                                               child: const Text('Ativar'),
                                             ),
@@ -616,10 +666,59 @@ class _ContractsScreenState extends State<ContractsScreen> {
                           ),
                         ],
                       ),
+                      const SizedBox(height: 12),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final isCompact = constraints.maxWidth < 400;
+                          final timingField = DropdownButtonFormField<String>(
+                            initialValue: _billingTiming,
+                            decoration: const InputDecoration(labelText: 'Modalidade'),
+                            items: const [
+                              DropdownMenuItem(value: 'POSTPAID', child: Text('Pós-pago')),
+                              DropdownMenuItem(value: 'PREPAID', child: Text('Pré-pago')),
+                            ],
+                            onChanged: (v) {
+                              setState(() => _billingTiming = v ?? 'POSTPAID');
+                              _syncGuard();
+                            },
+                          );
+                          final cycleField = DropdownButtonFormField<String>(
+                            initialValue: _billingCycleMode,
+                            decoration: const InputDecoration(labelText: 'Ciclo'),
+                            items: const [
+                              DropdownMenuItem(value: 'CLOSED_MONTH', child: Text('Mês fechado')),
+                              DropdownMenuItem(value: 'OPEN_MONTH', child: Text('Mês aberto')),
+                            ],
+                            onChanged: (v) {
+                              setState(() => _billingCycleMode = v ?? 'CLOSED_MONTH');
+                              _syncGuard();
+                            },
+                          );
+                          if (isCompact) {
+                            return Column(
+                              children: [
+                                timingField,
+                                const SizedBox(height: 12),
+                                cycleField,
+                              ],
+                            );
+                          }
+                          return Row(
+                            children: [
+                              Expanded(child: timingField),
+                              const SizedBox(width: 12),
+                              Expanded(child: cycleField),
+                            ],
+                          );
+                        },
+                      ),
                       const SizedBox(height: 8),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Ativar agora'),
+                        title: const Text('Ativar manualmente agora'),
+                        subtitle: const Text(
+                          'Desmarcado: ativa automaticamente na 1ª conexão PPPoE/IPoE',
+                        ),
                         value: _activateNow,
                         onChanged: (v) {
                           setState(() => _activateNow = v);

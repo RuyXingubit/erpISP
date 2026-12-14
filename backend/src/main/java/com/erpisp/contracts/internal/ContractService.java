@@ -4,8 +4,10 @@ import com.erpisp.contracts.*;
 import com.erpisp.customers.CustomerLookupApi;
 import com.erpisp.shared.AuditService;
 import com.erpisp.shared.BusinessException;
+import com.erpisp.shared.ProviderClock;
 import com.erpisp.shared.ResourceNotFoundException;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,6 +26,7 @@ public class ContractService implements ContractManagementApi {
     private final PlanRadiusAttributeRepository attributeRepository;
     private final SubscriberContractRepository contractRepository;
     private final CustomerLookupApi customerLookupApi;
+    private final ProviderClock providerClock;
     private final AuditService auditService;
     private final ApplicationEventPublisher eventPublisher;
 
@@ -31,12 +34,14 @@ public class ContractService implements ContractManagementApi {
                            PlanRadiusAttributeRepository attributeRepository,
                            SubscriberContractRepository contractRepository,
                            CustomerLookupApi customerLookupApi,
+                           ProviderClock providerClock,
                            AuditService auditService,
                            ApplicationEventPublisher eventPublisher) {
         this.planRepository = planRepository;
         this.attributeRepository = attributeRepository;
         this.contractRepository = contractRepository;
         this.customerLookupApi = customerLookupApi;
+        this.providerClock = providerClock;
         this.auditService = auditService;
         this.eventPublisher = eventPublisher;
     }
@@ -68,8 +73,11 @@ public class ContractService implements ContractManagementApi {
             BigDecimal monthlyPrice,
             short billingDay,
             short daysToBlockAfterDue,
+            BillingTiming billingTiming,
+            BillingCycleMode billingCycleMode,
             ContractStatus status,
             LocalDate startDate,
+            Instant activatedAt,
             LocalDate canceledAt,
             Instant createdAt
     ) {}
@@ -210,6 +218,7 @@ public class ContractService implements ContractManagementApi {
     @Transactional
     public ContractView createContract(UUID customerId, UUID installationAddressId, UUID planId,
                                        short billingDay, short daysToBlockAfterDue,
+                                       BillingTiming billingTiming, BillingCycleMode billingCycleMode,
                                        LocalDate startDate, boolean activateImmediately) {
         customerLookupApi.requireActiveCustomer(customerId);
         customerLookupApi.requireAddressBelongingToCustomer(installationAddressId, customerId);
@@ -219,7 +228,10 @@ public class ContractService implements ContractManagementApi {
             throw new BusinessException("O plano selecionado está inativo.");
         }
 
-        ContractStatus initialStatus = activateImmediately ? ContractStatus.ACTIVE : ContractStatus.DRAFT;
+        Instant activatedAt = activateImmediately ? Instant.now() : null;
+        ContractStatus initialStatus = activateImmediately ? ContractStatus.ACTIVE : ContractStatus.PENDING_ACTIVATION;
+        LocalDate effectiveStartDate = startDate != null ? startDate : providerClock.today();
+
         SubscriberContract contract = new SubscriberContract(
                 UUID.randomUUID(),
                 customerId,
@@ -227,20 +239,30 @@ public class ContractService implements ContractManagementApi {
                 plan.getId(),
                 billingDay,
                 daysToBlockAfterDue,
-                startDate,
-                initialStatus
+                effectiveStartDate,
+                billingTiming,
+                billingCycleMode,
+                initialStatus,
+                activatedAt
         );
         contractRepository.save(contract);
 
-        if (initialStatus == ContractStatus.ACTIVE) {
-            publishRadiusState(contract, plan);
+        publishRadiusState(contract, plan);
+        if (initialStatus == ContractStatus.ACTIVE && activatedAt != null) {
+            eventPublisher.publishEvent(new ContractActivatedEvent(contract.getId(), activatedAt));
         }
 
         auditService.record(
                 "CONTRACT_CREATE",
                 "CONTRACT",
                 contract.getId().toString(),
-                Map.of("customerId", customerId.toString(), "planCode", plan.getCode(), "status", contract.getStatus().name())
+                Map.of(
+                        "customerId", customerId.toString(),
+                        "planCode", plan.getCode(),
+                        "status", contract.getStatus().name(),
+                        "billingTiming", contract.getBillingTiming().name(),
+                        "billingCycleMode", contract.getBillingCycleMode().name()
+                )
         );
         return enrichContractView(contract);
     }
@@ -252,11 +274,23 @@ public class ContractService implements ContractManagementApi {
             throw new BusinessException("Contrato cancelado não pode ser reativado.");
         }
         Plan plan = findPlanOrThrow(contract.getPlanId());
-        contract.activate();
+        Instant now = Instant.now();
+        boolean firstActivation = contract.activateAt(now);
+        if (firstActivation) {
+            contract.updateStartDate(providerClock.toLocalDate(now));
+        }
         contractRepository.save(contract);
         publishRadiusState(contract, plan);
+        if (firstActivation) {
+            eventPublisher.publishEvent(new ContractActivatedEvent(contract.getId(), contract.getActivatedAt()));
+        }
 
-        auditService.record("CONTRACT_ACTIVATE", "CONTRACT", contract.getId().toString(), Map.of("planCode", plan.getCode()));
+        auditService.record(
+                "CONTRACT_ACTIVATE",
+                "CONTRACT",
+                contract.getId().toString(),
+                Map.of("planCode", plan.getCode(), "activatedAt", contract.getActivatedAt().toString())
+        );
         return enrichContractView(contract);
     }
 
@@ -282,9 +316,16 @@ public class ContractService implements ContractManagementApi {
             throw new BusinessException("Contrato cancelado não pode ser desbloqueado.");
         }
         Plan plan = findPlanOrThrow(contract.getPlanId());
-        contract.activate();
+        Instant now = Instant.now();
+        boolean firstActivation = contract.activateAt(now);
+        if (firstActivation) {
+            contract.updateStartDate(providerClock.toLocalDate(now));
+        }
         contractRepository.save(contract);
         publishRadiusState(contract, plan);
+        if (firstActivation) {
+            eventPublisher.publishEvent(new ContractActivatedEvent(contract.getId(), contract.getActivatedAt()));
+        }
 
         auditService.record("CONTRACT_MANUAL_UNBLOCK", "CONTRACT", contract.getId().toString(), Map.of("reason", reason));
         return enrichContractView(contract);
@@ -320,6 +361,65 @@ public class ContractService implements ContractManagementApi {
         return enrichContractView(contract);
     }
 
+    @ApplicationModuleListener
+    public void onFirstConnectionDetected(ContractFirstConnectionDetectedEvent event) {
+        contractRepository.findById(event.contractId()).ifPresent(contract -> {
+            if (contract.getStatus() != ContractStatus.PENDING_ACTIVATION) {
+                return;
+            }
+            Instant connectedAt = event.connectedAt() != null ? event.connectedAt() : Instant.now();
+            boolean firstActivation = contract.activateAt(connectedAt);
+            if (firstActivation) {
+                contract.updateStartDate(providerClock.toLocalDate(connectedAt));
+            }
+            contractRepository.save(contract);
+
+            // Não dispara disconnect no RADIUS aqui porque PENDING_ACTIVATION já autentica no perfil do plano
+            if (firstActivation) {
+                eventPublisher.publishEvent(new ContractActivatedEvent(contract.getId(), contract.getActivatedAt()));
+            }
+            auditService.record(
+                    "CONTRACT_FIRST_CONNECTION_ACTIVATE",
+                    "CONTRACT",
+                    contract.getId().toString(),
+                    Map.of("username", event.username(), "connectedAt", connectedAt.toString())
+            );
+        });
+    }
+
+    @ApplicationModuleListener
+    public void onCutoffReached(ContractCutoffReachedEvent event) {
+        blockForOverdue(event.contractId(), event.triggeringInvoiceId());
+    }
+
+    @ApplicationModuleListener
+    public void onPaymentUnblock(ContractPaymentUnblockEvent event) {
+        unblockAfterPayment(event.contractId(), event.settledInvoiceId());
+    }
+
+    @ApplicationModuleListener
+    public void onBillingDayChangeApproved(ContractBillingDayChangeApprovedEvent event) {
+        contractRepository.findById(event.contractId()).ifPresent(contract -> {
+            if (contract.getStatus() == ContractStatus.CANCELED) {
+                return;
+            }
+            short oldDay = contract.getBillingDay();
+            contract.updateBillingDay(event.newBillingDay());
+            contractRepository.save(contract);
+            auditService.record(
+                    "CONTRACT_BILLING_DAY_CHANGE",
+                    "CONTRACT",
+                    contract.getId().toString(),
+                    Map.of("oldBillingDay", oldDay, "newBillingDay", event.newBillingDay(), "reason", event.reason())
+            );
+        });
+    }
+
+    @ApplicationModuleListener
+    public void onRetentionCancellationConfirmed(ContractRetentionCancellationConfirmedEvent event) {
+        cancelContract(event.contractId(), event.reason());
+    }
+
     @Override
     @Transactional(readOnly = true)
     public List<ContractBillingView> listBillableContracts() {
@@ -327,6 +427,21 @@ public class ContractService implements ContractManagementApi {
                 List.of(ContractStatus.ACTIVE, ContractStatus.BLOCKED)
         );
         return contracts.stream().map(this::toBillingView).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ContractBillingView> listActiveContractsForBilling() {
+        return contractRepository.findByStatusAndActivatedAtIsNotNull(ContractStatus.ACTIVE)
+                .stream()
+                .map(this::toBillingView)
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<UUID> listPendingActivationContractIds() {
+        return contractRepository.findIdsByStatus(ContractStatus.PENDING_ACTIVATION);
     }
 
     @Override
@@ -344,6 +459,29 @@ public class ContractService implements ContractManagementApi {
                 contract.getId(),
                 contract.getStatus(),
                 resolveEffectiveRadiusGroup(contract.getStatus(), plan)
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ContractSupportView requireContractForSupport(UUID contractId) {
+        SubscriberContract contract = findContractOrThrow(contractId);
+        Plan plan = findPlanOrThrow(contract.getPlanId());
+        CustomerLookupApi.CustomerSummary cust = customerLookupApi.findCustomer(contract.getCustomerId()).orElse(null);
+        CustomerLookupApi.AddressSummary addr = customerLookupApi.requireAddressBelongingToCustomer(
+                contract.getInstallationAddressId(),
+                contract.getCustomerId()
+        );
+        return new ContractSupportView(
+                contract.getId(),
+                contract.getCustomerId(),
+                cust != null ? cust.name() : "Cliente",
+                plan.getName(),
+                contract.getBillingDay(),
+                contract.getStatus(),
+                addr.formattedAddress(),
+                addr.latitude(),
+                addr.longitude()
         );
     }
 
@@ -394,11 +532,11 @@ public class ContractService implements ContractManagementApi {
 
     private String resolveEffectiveRadiusGroup(ContractStatus status, Plan commercialPlan) {
         return switch (status) {
-            case ACTIVE -> commercialPlan.getCode();
+            case PENDING_ACTIVATION, ACTIVE -> commercialPlan.getCode();
             case BLOCKED -> planRepository.findByBlockProfileTrue()
                     .map(Plan::getCode)
                     .orElse("BLOQUEADO");
-            case DRAFT, CANCELED -> null;
+            case CANCELED -> null;
         };
     }
 
@@ -434,7 +572,11 @@ public class ContractService implements ContractManagementApi {
                 plan.getMonthlyPrice(),
                 c.getBillingDay(),
                 c.getDaysToBlockAfterDue(),
-                c.getStatus()
+                c.getStatus(),
+                c.getBillingTiming(),
+                c.getBillingCycleMode(),
+                c.getActivatedAt(),
+                c.getStartDate()
         );
     }
 
@@ -459,8 +601,11 @@ public class ContractService implements ContractManagementApi {
                 plan.getMonthlyPrice(),
                 c.getBillingDay(),
                 c.getDaysToBlockAfterDue(),
+                c.getBillingTiming(),
+                c.getBillingCycleMode(),
                 c.getStatus(),
                 c.getStartDate(),
+                c.getActivatedAt(),
                 c.getCanceledAt(),
                 c.getCreatedAt()
         );

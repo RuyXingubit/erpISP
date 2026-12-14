@@ -17,6 +17,15 @@ spring:
         default_schema: erp
         jdbc:
           time_zone: UTC
+  task:
+    execution:
+      pool:
+        core-size: 2
+        max-size: 4
+        queue-capacity: 1000
+  modulith:
+    events:
+      republish-outstanding-events-on-restart: true
   flyway:
     enabled: true
     default-schema: erp
@@ -32,9 +41,16 @@ erp:
     jwt-secret: ${ERP_JWT_SECRET:change_me_jwt_secret_with_at_least_32_random_bytes_here}
     jwt-expiration-minutes: ${ERP_JWT_EXPIRATION_MINUTES:480}
     setup-token: ${ERP_SETUP_TOKEN:}
+  lifecycle:
+    timezone: ${ERP_TIMEZONE:America/Sao_Paulo}
+    interval-ms: ${ERP_LIFECYCLE_INTERVAL_MS:1800000}
+    initial-delay-ms: ${ERP_LIFECYCLE_INITIAL_DELAY_MS:20000}
+    batch-size: ${ERP_LIFECYCLE_BATCH_SIZE:200}
   network:
     ipoe-default-secret: ${ERP_IPOE_DEFAULT_SECRET:}
     disconnect-timeout-ms: ${ERP_RADIUS_DISCONNECT_TIMEOUT_MS:2500}
+    first-connection-poll-ms: ${ERP_FIRST_CONN_POLL_MS:15000}
+    first-connection-initial-delay-ms: ${ERP_FIRST_CONN_INITIAL_DELAY_MS:10000}
 
 management:
   endpoints:

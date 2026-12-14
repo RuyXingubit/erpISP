@@ -1,5 +1,7 @@
 package com.erpisp.contracts.internal;
 
+import com.erpisp.contracts.BillingCycleMode;
+import com.erpisp.contracts.BillingTiming;
 import com.erpisp.contracts.ContractStatus;
 import com.erpisp.contracts.RadiusAttributeSpec;
 import jakarta.validation.Valid;
@@ -47,6 +49,8 @@ public class PlanAndContractController {
             @NotNull UUID planId,
             @Min(1) @Max(28) short billingDay,
             @Min(0) @Max(90) short daysToBlockAfterDue,
+            BillingTiming billingTiming,
+            BillingCycleMode billingCycleMode,
             LocalDate startDate,
             boolean activateImmediately
     ) {}
@@ -121,6 +125,8 @@ public class PlanAndContractController {
                 request.planId(),
                 request.billingDay(),
                 request.daysToBlockAfterDue(),
+                request.billingTiming(),
+                request.billingCycleMode(),
                 request.startDate(),
                 request.activateImmediately()
         );
@@ -132,28 +138,28 @@ public class PlanAndContractController {
     }
 
     @PostMapping("/contracts/{id}/block")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO') or hasAuthority('DEPT_FINANCEIRO')")
     public ContractService.ContractView block(@PathVariable UUID id,
                                               @Valid @RequestBody ReasonRequest request) {
         return contractService.manualBlock(id, request.reason());
     }
 
     @PostMapping("/contracts/{id}/unblock")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO') or hasAuthority('DEPT_FINANCEIRO')")
     public ContractService.ContractView unblock(@PathVariable UUID id,
                                                 @Valid @RequestBody ReasonRequest request) {
         return contractService.manualUnblock(id, request.reason());
     }
 
     @PostMapping("/contracts/{id}/cancel")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO') or hasAuthority('DEPT_FINANCEIRO')")
     public ContractService.ContractView cancel(@PathVariable UUID id,
                                                @Valid @RequestBody ReasonRequest request) {
         return contractService.cancelContract(id, request.reason());
     }
 
     @PutMapping("/contracts/{id}/plan")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO') or hasAuthority('DEPT_FINANCEIRO')")
     public ContractService.ContractView changePlan(@PathVariable UUID id,
                                                    @Valid @RequestBody ChangePlanRequest request) {
         return contractService.changePlan(id, request.planId());

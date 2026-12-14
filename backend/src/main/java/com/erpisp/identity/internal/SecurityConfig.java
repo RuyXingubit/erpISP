@@ -35,6 +35,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.List;
 
+import com.erpisp.shared.Department;
+import org.springframework.security.core.GrantedAuthority;
+
 @Configuration
 @EnableMethodSecurity
 public class SecurityConfig {
@@ -68,11 +71,26 @@ public class SecurityConfig {
     public JwtAuthenticationConverter jwtAuthenticationConverter() {
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(jwt -> {
+            List<GrantedAuthority> authorities = new java.util.ArrayList<>();
             String role = jwt.getClaimAsString("role");
-            if (role == null || role.isBlank()) {
-                return List.of();
+            if (role != null && !role.isBlank()) {
+                authorities.add(new SimpleGrantedAuthority("ROLE_" + role));
             }
-            return List.of(new SimpleGrantedAuthority("ROLE_" + role));
+            if ("ADMIN".equalsIgnoreCase(role)) {
+                for (Department d : Department.values()) {
+                    authorities.add(new SimpleGrantedAuthority("DEPT_" + d.name()));
+                }
+            } else {
+                List<String> depts = jwt.getClaimAsStringList("departments");
+                if (depts != null) {
+                    for (String dept : depts) {
+                        if (dept != null && !dept.isBlank()) {
+                            authorities.add(new SimpleGrantedAuthority("DEPT_" + dept.trim().toUpperCase()));
+                        }
+                    }
+                }
+            }
+            return authorities;
         });
         return converter;
     }

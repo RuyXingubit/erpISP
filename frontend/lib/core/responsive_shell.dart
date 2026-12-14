@@ -6,6 +6,7 @@ import '../features/dashboard/dashboard_screen.dart';
 import '../features/network/network_screen.dart';
 import '../features/plans/plans_screen.dart';
 import '../features/settings/settings_screen.dart';
+import '../features/support/support_screen.dart';
 import 'branding_store.dart';
 import 'session_store.dart';
 import 'theme.dart';
@@ -114,6 +115,15 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
         label: 'Rede',
         icon: Icons.router_outlined,
         builder: (key) => NetworkScreen(
+          key: key,
+          session: widget.session,
+          guard: _guard,
+        ),
+      ),
+      _NavItem(
+        label: 'Atendimentos',
+        icon: Icons.support_agent_outlined,
+        builder: (key) => SupportScreen(
           key: key,
           session: widget.session,
           guard: _guard,

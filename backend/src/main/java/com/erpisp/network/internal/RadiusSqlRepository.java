@@ -206,6 +206,33 @@ public class RadiusSqlRepository {
         );
     }
 
+    public java.util.Optional<Instant> findEarliestConnectionSince(String username, Instant since) {
+        if (username == null || username.isBlank()) {
+            return java.util.Optional.empty();
+        }
+        Timestamp sinceTs = Timestamp.from(since != null ? since : Instant.EPOCH);
+        Timestamp earliest = jdbc.queryForObject(
+                """
+                SELECT MIN(ts) FROM (
+                    SELECT MIN(acctstarttime) AS ts
+                    FROM radius.radacct
+                    WHERE LOWER(username) = LOWER(?)
+                      AND acctstarttime >= ?
+                    UNION ALL
+                    SELECT MIN(authdate) AS ts
+                    FROM radius.radpostauth
+                    WHERE LOWER(username) = LOWER(?)
+                      AND reply = 'Access-Accept'
+                      AND authdate >= ?
+                ) conn WHERE ts IS NOT NULL
+                """,
+                Timestamp.class,
+                username.trim(), sinceTs,
+                username.trim(), sinceTs
+        );
+        return java.util.Optional.ofNullable(earliest).map(Timestamp::toInstant);
+    }
+
     private static ActiveRadiusSession mapActiveSession(long id, String sessionId, String username,
                                                         String nasIp, String framedIp, String mac,
                                                         Timestamp startTs, long inOctets, long outOctets) {

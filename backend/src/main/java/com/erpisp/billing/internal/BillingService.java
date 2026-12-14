@@ -1,18 +1,27 @@
 package com.erpisp.billing.internal;
 
-import com.erpisp.billing.InvoiceStatus;
-import com.erpisp.billing.PaymentGatewayPort;
-import com.erpisp.billing.PaymentMethod;
+import com.erpisp.billing.*;
+import com.erpisp.contracts.ContractActivatedEvent;
 import com.erpisp.contracts.ContractManagementApi;
+import com.erpisp.contracts.ContractPaymentUnblockEvent;
+import com.erpisp.contracts.ContractRetentionCancellationConfirmedEvent;
 import com.erpisp.contracts.ContractStatus;
 import com.erpisp.shared.AuditService;
 import com.erpisp.shared.BusinessException;
+import com.erpisp.shared.ProviderClock;
 import com.erpisp.shared.ResourceNotFoundException;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.modulith.events.ApplicationModuleListener;
+import org.springframework.modulith.events.CompletedEventPublications;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
@@ -24,20 +33,36 @@ import java.util.stream.Collectors;
 public class BillingService {
 
     private final InvoiceRepository invoiceRepository;
+    private final ContractDiscountRepository discountRepository;
     private final WebhookEventRecordRepository webhookRepository;
     private final ContractManagementApi contractManagementApi;
+    private final ProviderClock providerClock;
     private final AuditService auditService;
+    private final ApplicationEventPublisher eventPublisher;
+    private final CompletedEventPublications completedEventPublications;
     private final Map<String, PaymentGatewayPort> gatewaysByCode;
+    private final BillingCycleCalculator cycleCalculator = new BillingCycleCalculator();
+    private final int batchSize;
 
     public BillingService(InvoiceRepository invoiceRepository,
+                          ContractDiscountRepository discountRepository,
                           WebhookEventRecordRepository webhookRepository,
                           ContractManagementApi contractManagementApi,
+                          ProviderClock providerClock,
                           AuditService auditService,
-                          List<PaymentGatewayPort> gatewayAdapters) {
+                          ApplicationEventPublisher eventPublisher,
+                          CompletedEventPublications completedEventPublications,
+                          List<PaymentGatewayPort> gatewayAdapters,
+                          @Value("${erp.lifecycle.batch-size:200}") int batchSize) {
         this.invoiceRepository = invoiceRepository;
+        this.discountRepository = discountRepository;
         this.webhookRepository = webhookRepository;
         this.contractManagementApi = contractManagementApi;
+        this.providerClock = providerClock;
         this.auditService = auditService;
+        this.eventPublisher = eventPublisher;
+        this.completedEventPublications = completedEventPublications;
+        this.batchSize = Math.max(10, batchSize);
         this.gatewaysByCode = gatewayAdapters.stream()
                 .collect(Collectors.toMap(
                         g -> g.gatewayCode().toUpperCase(),
@@ -51,7 +76,12 @@ public class BillingService {
             UUID customerId,
             String customerName,
             String planName,
+            LocalDate periodStart,
+            LocalDate periodEnd,
             LocalDate dueDate,
+            BigDecimal grossAmount,
+            BigDecimal discountAmount,
+            String discountSummary,
             BigDecimal amount,
             InvoiceStatus status,
             Instant paidAt,
@@ -64,9 +94,33 @@ public class BillingService {
             Instant createdAt
     ) {}
 
+    public record ContractDiscountView(
+            UUID id,
+            UUID contractId,
+            UUID customerId,
+            String customerName,
+            String planName,
+            UUID sourceTicketRequestId,
+            DiscountType discountType,
+            BigDecimal discountValue,
+            String reason,
+            DiscountStatus status,
+            UUID appliedInvoiceId,
+            String grantedByEmail,
+            Instant createdAt,
+            Instant appliedAt
+    ) {}
+
     public record BatchBillingSummary(String referenceMonth, int generatedCount, int skippedCount) {}
 
     public record OverdueSweepSummary(LocalDate referenceDate, int newlyMarkedOverdue, int contractsBlocked) {}
+
+    public record LifecycleCycleSummary(
+            LocalDate referenceDate,
+            int overdueEventsPublished,
+            int cutoffEventsPublished,
+            int nextInvoiceEventsPublished
+    ) {}
 
     public record BillingDashboardSummary(
             long pendingCount,
@@ -125,15 +179,24 @@ public class BillingService {
         return invoices.stream().map(this::enrichView).toList();
     }
 
+    @Transactional(readOnly = true)
+    public List<ContractDiscountView> listDiscounts(UUID contractId) {
+        List<ContractDiscount> list = contractId != null
+                ? discountRepository.findByContractIdOrderByCreatedAtDesc(contractId)
+                : discountRepository.findAllByOrderByCreatedAtDesc();
+        return list.stream().map(this::enrichDiscountView).toList();
+    }
+
     @Transactional
     public InvoiceView createSingleInvoice(UUID contractId, LocalDate dueDate,
                                            BigDecimal customAmount, String gatewayCode) {
         ContractManagementApi.ContractBillingView contract = contractManagementApi.requireContractForBilling(contractId);
-        if (contract.status() == ContractStatus.CANCELED || contract.status() == ContractStatus.DRAFT) {
+        if (contract.status() == ContractStatus.CANCELED || contract.status() == ContractStatus.PENDING_ACTIVATION) {
             throw new BusinessException("Só é possível emitir faturas para contratos ativos ou bloqueados.");
         }
-        BigDecimal finalAmount = customAmount != null ? customAmount : contract.monthlyPrice();
-        Invoice invoice = createInvoiceForContract(contract, dueDate, finalAmount, gatewayCode);
+        BigDecimal finalAmount = (customAmount != null ? customAmount : contract.monthlyPrice())
+                .setScale(2, RoundingMode.HALF_UP);
+        Invoice invoice = createManualOrAvulsaInvoice(contract, dueDate, finalAmount, gatewayCode);
 
         auditService.record(
                 "INVOICE_CREATE",
@@ -160,7 +223,7 @@ public class BillingService {
             }
             int day = Math.min(c.billingDay(), referenceMonth.lengthOfMonth());
             LocalDate dueDate = referenceMonth.atDay(day);
-            createInvoiceForContract(c, dueDate, c.monthlyPrice(), gatewayCode);
+            createManualOrAvulsaInvoice(c, dueDate, c.monthlyPrice(), gatewayCode);
             generated++;
         }
 
@@ -201,7 +264,7 @@ public class BillingService {
                 )
         );
 
-        evaluateAutoUnblock(invoice.getContractId(), invoice.getId());
+        eventPublisher.publishEvent(new InvoicePaidEvent(invoice.getId(), invoice.getContractId()));
         return enrichView(invoice);
     }
 
@@ -217,13 +280,7 @@ public class BillingService {
             return enrichView(invoice);
         }
 
-        if (invoice.getExternalGateway() != null && invoice.getExternalChargeId() != null) {
-            PaymentGatewayPort gateway = gatewaysByCode.get(invoice.getExternalGateway().toUpperCase());
-            if (gateway != null) {
-                gateway.cancelCharge(invoice.getExternalChargeId());
-            }
-        }
-
+        cancelAtGatewayIfPresent(invoice);
         invoice.cancel(reason);
         invoiceRepository.save(invoice);
 
@@ -234,19 +291,123 @@ public class BillingService {
                 Map.of("contractId", invoice.getContractId().toString(), "reason", reason)
         );
 
+        eventPublisher.publishEvent(new InvoiceCanceledEvent(invoice.getId(), invoice.getContractId()));
         evaluateAutoUnblock(invoice.getContractId(), invoice.getId());
         return enrichView(invoice);
     }
 
-    @Scheduled(cron = "0 15 3 * * *")
+    @Scheduled(
+            fixedDelayString = "${erp.lifecycle.interval-ms:1800000}",
+            initialDelayString = "${erp.lifecycle.initial-delay-ms:20000}"
+    )
     @Transactional
-    public void scheduledOverdueSweep() {
-        runOverdueSweep(LocalDate.now());
+    public LifecycleCycleSummary runContinuousLifecycleCycle() {
+        LocalDate today = providerClock.today();
+
+        // 1. Faturas em aberto cujo vencimento já passou -> dispara evento de atraso
+        List<Invoice> pendingOverdue = invoiceRepository.findByStatusAndDueDateBeforeOrderByDueDateAsc(
+                InvoiceStatus.PENDING,
+                today,
+                PageRequest.of(0, batchSize)
+        );
+        Set<UUID> contractsJustMarkedOverdue = new HashSet<>();
+        for (Invoice inv : pendingOverdue) {
+            eventPublisher.publishEvent(new InvoiceOverdueDetectedEvent(
+                    inv.getId(),
+                    inv.getContractId(),
+                    inv.getDueDate()
+            ));
+            contractsJustMarkedOverdue.add(inv.getContractId());
+        }
+
+        List<ContractManagementApi.ContractBillingView> activeContracts =
+                contractManagementApi.listActiveContractsForBilling();
+        if (activeContracts.isEmpty()) {
+            return new LifecycleCycleSummary(today, pendingOverdue.size(), 0, 0);
+        }
+
+        Map<UUID, ContractManagementApi.ContractBillingView> activeById = activeContracts.stream()
+                .collect(Collectors.toMap(ContractManagementApi.ContractBillingView::contractId, Function.identity()));
+        List<UUID> activeIds = new ArrayList<>(activeById.keySet());
+
+        // 2. Contratos ativos com fatura em atraso que atingiram a data de corte -> dispara evento de corte
+        List<Invoice> activeOverdueInvoices = invoiceRepository.findByContractIdInAndStatusOrderByDueDateAsc(
+                activeIds,
+                InvoiceStatus.OVERDUE
+        );
+        Set<UUID> cutoffPublishedContracts = new HashSet<>();
+        for (Invoice inv : activeOverdueInvoices) {
+            if (cutoffPublishedContracts.size() >= batchSize) {
+                break;
+            }
+            if (cutoffPublishedContracts.contains(inv.getContractId())) {
+                continue;
+            }
+            ContractManagementApi.ContractBillingView contract = activeById.get(inv.getContractId());
+            if (contract == null) {
+                continue;
+            }
+            LocalDate blockThreshold = inv.getDueDate().plusDays(contract.daysToBlockAfterDue());
+            if (!today.isBefore(blockThreshold)) {
+                eventPublisher.publishEvent(new com.erpisp.contracts.ContractCutoffReachedEvent(
+                        contract.contractId(),
+                        inv.getId()
+                ));
+                cutoffPublishedContracts.add(contract.contractId());
+            }
+        }
+
+        // 3. Contratos ativos sem faturas abertas (anterior paga ou recém-ativados) -> dispara geração da próxima
+        Set<UUID> contractsWithOpenInvoices = new HashSet<>(
+                invoiceRepository.findDistinctContractIdsWithStatusIn(
+                        activeIds,
+                        List.of(InvoiceStatus.PENDING, InvoiceStatus.OVERDUE)
+                )
+        );
+        contractsWithOpenInvoices.addAll(contractsJustMarkedOverdue);
+
+        int nextInvoiceEvents = 0;
+        for (ContractManagementApi.ContractBillingView c : activeContracts) {
+            if (nextInvoiceEvents >= batchSize) {
+                break;
+            }
+            if (contractsWithOpenInvoices.contains(c.contractId())) {
+                continue;
+            }
+            Optional<Invoice> lastCycle = invoiceRepository
+                    .findTopByContractIdAndPeriodEndIsNotNullAndStatusNotOrderByPeriodEndDesc(
+                            c.contractId(),
+                            InvoiceStatus.CANCELED
+                    );
+            if (lastCycle.isPresent()) {
+                Invoice prev = lastCycle.get();
+                if (prev.getStatus() != InvoiceStatus.PAID) {
+                    continue;
+                }
+                if (prev.getPeriodEnd().plusDays(1).isAfter(today.plusMonths(2))) {
+                    continue;
+                }
+            }
+            eventPublisher.publishEvent(new NextInvoiceRequestedEvent(c.contractId(), "LIFECYCLE_30M"));
+            nextInvoiceEvents++;
+        }
+
+        return new LifecycleCycleSummary(
+                today,
+                pendingOverdue.size(),
+                cutoffPublishedContracts.size(),
+                nextInvoiceEvents
+        );
+    }
+
+    @Scheduled(cron = "0 30 4 * * *")
+    public void cleanupCompletedEventPublications() {
+        completedEventPublications.deletePublicationsOlderThan(Duration.ofDays(30));
     }
 
     @Transactional
     public OverdueSweepSummary runOverdueSweep(LocalDate referenceDate) {
-        LocalDate effectiveDate = referenceDate != null ? referenceDate : LocalDate.now();
+        LocalDate effectiveDate = referenceDate != null ? referenceDate : providerClock.today();
 
         List<Invoice> newlyOverdue = invoiceRepository.findByStatusAndDueDateBefore(InvoiceStatus.PENDING, effectiveDate);
         for (Invoice inv : newlyOverdue) {
@@ -273,6 +434,303 @@ public class BillingService {
         return new OverdueSweepSummary(effectiveDate, newlyOverdue.size(), blockedContractIds.size());
     }
 
+    @ApplicationModuleListener
+    public void onContractActivated(ContractActivatedEvent event) {
+        eventPublisher.publishEvent(new NextInvoiceRequestedEvent(event.contractId(), "CONTRACT_ACTIVATED"));
+    }
+
+    @ApplicationModuleListener
+    public void onInvoiceOverdueDetected(InvoiceOverdueDetectedEvent event) {
+        invoiceRepository.findByIdForUpdate(event.invoiceId()).ifPresent(invoice -> {
+            if (invoice.getStatus() != InvoiceStatus.PENDING) {
+                return;
+            }
+            invoice.markOverdue();
+            invoiceRepository.save(invoice);
+            auditService.record(
+                    "INVOICE_AUTO_OVERDUE",
+                    "INVOICE",
+                    invoice.getId().toString(),
+                    Map.of("contractId", invoice.getContractId().toString(), "dueDate", invoice.getDueDate().toString())
+            );
+
+            ContractManagementApi.ContractBillingView contract =
+                    contractManagementApi.requireContractForBilling(invoice.getContractId());
+            if (contract.status() == ContractStatus.ACTIVE) {
+                LocalDate today = providerClock.today();
+                LocalDate threshold = invoice.getDueDate().plusDays(contract.daysToBlockAfterDue());
+                if (!today.isBefore(threshold)) {
+                    eventPublisher.publishEvent(new com.erpisp.contracts.ContractCutoffReachedEvent(
+                            contract.contractId(),
+                            invoice.getId()
+                    ));
+                }
+            }
+        });
+    }
+
+    @ApplicationModuleListener
+    public void onInvoicePaid(InvoicePaidEvent event) {
+        evaluateAutoUnblock(event.contractId(), event.invoiceId());
+
+        ContractManagementApi.ContractBillingView contract =
+                contractManagementApi.requireContractForBilling(event.contractId());
+        if (contract.status() != ContractStatus.ACTIVE && contract.status() != ContractStatus.BLOCKED) {
+            return;
+        }
+        boolean hasOpen = invoiceRepository.existsByContractIdAndStatusIn(
+                event.contractId(),
+                List.of(InvoiceStatus.PENDING, InvoiceStatus.OVERDUE)
+        );
+        if (!hasOpen) {
+            eventPublisher.publishEvent(new NextInvoiceRequestedEvent(event.contractId(), "INVOICE_PAID"));
+        }
+    }
+
+    @ApplicationModuleListener
+    public void onDiscountGrantCommand(DiscountGrantCommandEvent event) {
+        if (event.sourceTicketRequestId() != null
+                && discountRepository.findBySourceTicketRequestId(event.sourceTicketRequestId()).isPresent()) {
+            return;
+        }
+        if (event.discountValue() == null || event.discountValue().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException("Valor de desconto inválido.");
+        }
+        if (event.discountType() == DiscountType.PERCENTAGE
+                && event.discountValue().compareTo(new BigDecimal("100.00")) > 0) {
+            throw new BusinessException("Desconto percentual não pode ultrapassar 100%.");
+        }
+
+        ContractDiscount discount = new ContractDiscount(
+                UUID.randomUUID(),
+                event.contractId(),
+                event.sourceTicketRequestId(),
+                event.discountType(),
+                event.discountValue().setScale(2, RoundingMode.HALF_UP),
+                event.reason(),
+                event.grantedByEmail()
+        );
+        discountRepository.save(discount);
+
+        auditService.record(
+                "CONTRACT_DISCOUNT_GRANTED",
+                "CONTRACT_DISCOUNT",
+                discount.getId().toString(),
+                Map.of(
+                        "contractId", discount.getContractId().toString(),
+                        "type", discount.getDiscountType().name(),
+                        "value", discount.getDiscountValue(),
+                        "reason", discount.getReason()
+                )
+        );
+
+        eventPublisher.publishEvent(new ContractDiscountGrantedEvent(
+                discount.getId(),
+                discount.getContractId(),
+                discount.getDiscountType(),
+                discount.getDiscountValue(),
+                discount.getReason()
+        ));
+    }
+
+    @ApplicationModuleListener
+    public void onNextInvoiceRequested(NextInvoiceRequestedEvent event) {
+        ContractManagementApi.ContractBillingView contract =
+                contractManagementApi.requireContractForBilling(event.contractId());
+
+        if (contract.status() != ContractStatus.ACTIVE || contract.activatedAt() == null) {
+            return;
+        }
+        if (invoiceRepository.existsByContractIdAndStatusIn(
+                contract.contractId(),
+                List.of(InvoiceStatus.PENDING, InvoiceStatus.OVERDUE)
+        )) {
+            return;
+        }
+
+        Optional<Invoice> lastCycleOpt = invoiceRepository
+                .findTopByContractIdAndPeriodEndIsNotNullAndStatusNotOrderByPeriodEndDesc(
+                        contract.contractId(),
+                        InvoiceStatus.CANCELED
+                );
+
+        BillingCycleCalculator.CycleResult cycle;
+        if (lastCycleOpt.isEmpty()) {
+            LocalDate activationDate = providerClock.toLocalDate(contract.activatedAt());
+            cycle = cycleCalculator.computeFirstCycle(
+                    activationDate,
+                    contract.monthlyPrice(),
+                    contract.billingDay(),
+                    contract.billingTiming(),
+                    contract.billingCycleMode()
+            );
+        } else {
+            Invoice prev = lastCycleOpt.get();
+            if (prev.getStatus() != InvoiceStatus.PAID) {
+                return;
+            }
+            cycle = cycleCalculator.computeNextCycle(
+                    prev.getPeriodEnd(),
+                    contract.monthlyPrice(),
+                    contract.billingDay(),
+                    contract.billingTiming(),
+                    contract.billingCycleMode()
+            );
+        }
+
+        LocalDate today = providerClock.today();
+        if (cycle.periodStart().isAfter(today.plusMonths(2))) {
+            return;
+        }
+        if (invoiceRepository.existsActiveCycle(contract.contractId(), cycle.periodStart())) {
+            return;
+        }
+
+        BigDecimal gross = cycle.grossAmount();
+        List<ContractDiscount> pendingDiscounts = discountRepository
+                .findByContractIdAndStatusOrderByCreatedAtAscForUpdate(
+                        contract.contractId(),
+                        DiscountStatus.PENDING_APPLICATION
+                );
+
+        BigDecimal remaining = gross;
+        BigDecimal totalDiscount = BigDecimal.ZERO;
+        List<ContractDiscount> appliedDiscounts = new ArrayList<>();
+        List<ContractDiscount> residualCredits = new ArrayList<>();
+        List<String> summaryParts = new ArrayList<>();
+
+        for (ContractDiscount d : pendingDiscounts) {
+            if (remaining.compareTo(BigDecimal.ZERO) <= 0) {
+                continue;
+            }
+            if (d.getDiscountType() == DiscountType.PERCENTAGE) {
+                BigDecimal rawOff = gross.multiply(d.getDiscountValue())
+                        .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+                BigDecimal appliedOff = rawOff.min(remaining);
+                remaining = remaining.subtract(appliedOff);
+                totalDiscount = totalDiscount.add(appliedOff);
+                appliedDiscounts.add(d);
+                summaryParts.add(d.getDiscountValue().stripTrailingZeros().toPlainString() + "%: " + d.getReason());
+            } else {
+                BigDecimal appliedOff = d.getDiscountValue().min(remaining);
+                BigDecimal residual = d.getDiscountValue().subtract(appliedOff);
+                remaining = remaining.subtract(appliedOff);
+                totalDiscount = totalDiscount.add(appliedOff);
+                appliedDiscounts.add(d);
+                summaryParts.add("R$ " + appliedOff.toPlainString() + ": " + d.getReason());
+                if (residual.compareTo(BigDecimal.ZERO) > 0) {
+                    residualCredits.add(new ContractDiscount(
+                            UUID.randomUUID(),
+                            contract.contractId(),
+                            null,
+                            DiscountType.FIXED_AMOUNT,
+                            residual,
+                            "Saldo residual: " + d.getReason(),
+                            d.getGrantedByEmail()
+                    ));
+                }
+            }
+        }
+
+        BigDecimal netAmount = gross.subtract(totalDiscount).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        String summary = summaryParts.isEmpty() ? null : String.join(" | ", summaryParts);
+        if (summary != null && summary.length() > 255) {
+            summary = summary.substring(0, 252) + "...";
+        }
+
+        Invoice invoice = new Invoice(
+                UUID.randomUUID(),
+                contract.contractId(),
+                cycle.periodStart(),
+                cycle.periodEnd(),
+                cycle.dueDate(),
+                gross,
+                netAmount,
+                totalDiscount,
+                summary,
+                today
+        );
+
+        if (netAmount.compareTo(BigDecimal.ZERO) == 0) {
+            invoice.markPaid(PaymentMethod.MANUAL, "Quitada integralmente por desconto/bonificação");
+        }
+        invoiceRepository.save(invoice);
+
+        for (ContractDiscount applied : appliedDiscounts) {
+            applied.markApplied(invoice.getId());
+            discountRepository.save(applied);
+        }
+        for (ContractDiscount residual : residualCredits) {
+            discountRepository.save(residual);
+        }
+
+        auditService.record(
+                "INVOICE_CYCLE_GENERATED",
+                "INVOICE",
+                invoice.getId().toString(),
+                Map.of(
+                        "contractId", contract.contractId().toString(),
+                        "trigger", event.triggerSource(),
+                        "periodStart", cycle.periodStart().toString(),
+                        "periodEnd", cycle.periodEnd().toString(),
+                        "dueDate", cycle.dueDate().toString(),
+                        "grossAmount", gross,
+                        "discountAmount", totalDiscount,
+                        "netAmount", netAmount
+                )
+        );
+
+        if (invoice.getStatus() == InvoiceStatus.PAID) {
+            eventPublisher.publishEvent(new InvoicePaidEvent(invoice.getId(), contract.contractId()));
+        }
+    }
+
+    @ApplicationModuleListener
+    public void onInvoiceCanceled(InvoiceCanceledEvent event) {
+        ContractManagementApi.ContractBillingView contract =
+                contractManagementApi.requireContractForBilling(event.contractId());
+        if (contract.status() == ContractStatus.CANCELED) {
+            return;
+        }
+        List<ContractDiscount> appliedDiscounts = discountRepository
+                .findByAppliedInvoiceIdAndStatus(event.invoiceId(), DiscountStatus.APPLIED);
+        for (ContractDiscount d : appliedDiscounts) {
+            d.revertToPending();
+            discountRepository.save(d);
+        }
+    }
+
+    @ApplicationModuleListener
+    public void onRetentionCancellationConfirmed(ContractRetentionCancellationConfirmedEvent event) {
+        List<Invoice> openInvoices = invoiceRepository.findByContractIdAndStatusIn(
+                event.contractId(),
+                List.of(InvoiceStatus.PENDING, InvoiceStatus.OVERDUE)
+        );
+        for (Invoice inv : openInvoices) {
+            if (event.cancellationRequestedAt() == null
+                    || !inv.getCreatedAt().isBefore(event.cancellationRequestedAt())) {
+                cancelAtGatewayIfPresent(inv);
+                inv.cancel("Cancelamento confirmado pela retenção");
+                invoiceRepository.save(inv);
+                auditService.record(
+                        "INVOICE_CANCEL_ON_RETENTION",
+                        "INVOICE",
+                        inv.getId().toString(),
+                        Map.of("contractId", event.contractId().toString())
+                );
+            }
+        }
+        List<ContractDiscount> pendingDiscounts = discountRepository
+                .findByContractIdAndStatusOrderByCreatedAtAscForUpdate(
+                        event.contractId(),
+                        DiscountStatus.PENDING_APPLICATION
+                );
+        for (ContractDiscount d : pendingDiscounts) {
+            d.cancel();
+            discountRepository.save(d);
+        }
+    }
+
     @Transactional
     public void handleGatewayWebhook(String gatewayCode, String signatureHeader, String rawPayload) {
         String normalizedCode = gatewayCode.trim().toUpperCase();
@@ -283,7 +741,7 @@ public class BillingService {
 
         PaymentGatewayPort.VerifiedWebhookEvent verified = gateway.verifyAndParseWebhook(signatureHeader, rawPayload);
         if (webhookRepository.existsByGatewayIgnoreCaseAndEventId(normalizedCode, verified.eventId())) {
-            return; // Idempotente: evento já processado anteriormente
+            return;
         }
 
         webhookRepository.save(new WebhookEventRecord(
@@ -312,7 +770,7 @@ public class BillingService {
                                 invoice.getId().toString(),
                                 Map.of("gateway", normalizedCode, "eventId", verified.eventId())
                         );
-                        evaluateAutoUnblock(invoice.getContractId(), invoice.getId());
+                        eventPublisher.publishEvent(new InvoicePaidEvent(invoice.getId(), invoice.getContractId()));
                     }
                 });
     }
@@ -323,7 +781,7 @@ public class BillingService {
         if (contract.status() != ContractStatus.BLOCKED) {
             return;
         }
-        LocalDate today = LocalDate.now();
+        LocalDate today = providerClock.today();
         List<Invoice> remainingOpen = invoiceRepository.findByContractIdAndStatusIn(
                 contractId,
                 List.of(InvoiceStatus.PENDING, InvoiceStatus.OVERDUE)
@@ -333,14 +791,14 @@ public class BillingService {
             return !today.isBefore(blockDate);
         });
         if (!stillPastBlockThreshold) {
-            contractManagementApi.unblockAfterPayment(contractId, settledInvoiceId);
+            eventPublisher.publishEvent(new ContractPaymentUnblockEvent(contractId, settledInvoiceId));
         }
     }
 
-    private Invoice createInvoiceForContract(ContractManagementApi.ContractBillingView contract,
-                                             LocalDate dueDate,
-                                             BigDecimal amount,
-                                             String requestedGateway) {
+    private Invoice createManualOrAvulsaInvoice(ContractManagementApi.ContractBillingView contract,
+                                                LocalDate dueDate,
+                                                BigDecimal amount,
+                                                String requestedGateway) {
         String code = (requestedGateway == null || requestedGateway.isBlank())
                 ? "MANUAL"
                 : requestedGateway.trim().toUpperCase();
@@ -349,8 +807,19 @@ public class BillingService {
             throw new BusinessException("Gateway não disponível: " + code);
         }
 
-        Invoice invoice = new Invoice(UUID.randomUUID(), contract.contractId(), dueDate, amount);
-        if (!"MANUAL".equals(code)) {
+        Invoice invoice = new Invoice(
+                UUID.randomUUID(),
+                contract.contractId(),
+                null,
+                null,
+                dueDate,
+                amount,
+                amount,
+                BigDecimal.ZERO,
+                null,
+                providerClock.today()
+        );
+        if (!"MANUAL".equals(code) && amount.compareTo(BigDecimal.ZERO) > 0) {
             PaymentGatewayPort.ChargeResponse charge = gateway.createCharge(new PaymentGatewayPort.ChargeRequest(
                     invoice.getId(),
                     contract.customerId(),
@@ -363,6 +832,15 @@ public class BillingService {
         return invoiceRepository.save(invoice);
     }
 
+    private void cancelAtGatewayIfPresent(Invoice invoice) {
+        if (invoice.getExternalGateway() != null && invoice.getExternalChargeId() != null) {
+            PaymentGatewayPort gateway = gatewaysByCode.get(invoice.getExternalGateway().toUpperCase());
+            if (gateway != null) {
+                gateway.cancelCharge(invoice.getExternalChargeId());
+            }
+        }
+    }
+
     private InvoiceView enrichView(Invoice i) {
         ContractManagementApi.ContractBillingView contract =
                 contractManagementApi.requireContractForBilling(i.getContractId());
@@ -372,7 +850,12 @@ public class BillingService {
                 contract.customerId(),
                 contract.customerName(),
                 contract.planName(),
+                i.getPeriodStart(),
+                i.getPeriodEnd(),
                 i.getDueDate(),
+                i.getGrossAmount(),
+                i.getDiscountAmount(),
+                i.getDiscountSummary(),
                 i.getAmount(),
                 i.getStatus(),
                 i.getPaidAt(),
@@ -383,6 +866,27 @@ public class BillingService {
                 i.getPaymentUrl(),
                 i.getManualSettlementNote(),
                 i.getCreatedAt()
+        );
+    }
+
+    private ContractDiscountView enrichDiscountView(ContractDiscount d) {
+        ContractManagementApi.ContractBillingView contract =
+                contractManagementApi.requireContractForBilling(d.getContractId());
+        return new ContractDiscountView(
+                d.getId(),
+                d.getContractId(),
+                contract.customerId(),
+                contract.customerName(),
+                contract.planName(),
+                d.getSourceTicketRequestId(),
+                d.getDiscountType(),
+                d.getDiscountValue(),
+                d.getReason(),
+                d.getStatus(),
+                d.getAppliedInvoiceId(),
+                d.getGrantedByEmail(),
+                d.getCreatedAt(),
+                d.getAppliedAt()
         );
     }
 }

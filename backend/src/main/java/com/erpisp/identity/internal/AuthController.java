@@ -1,6 +1,8 @@
 package com.erpisp.identity.internal;
 
+import com.erpisp.identity.UserLookupApi;
 import com.erpisp.identity.UserRole;
+import com.erpisp.shared.Department;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -50,10 +52,12 @@ public class AuthController {
             @NotBlank @Email String email,
             @NotBlank @Size(min = 8, message = "A senha deve ter no mínimo 8 caracteres") String password,
             @NotBlank String fullName,
-            @NotNull UserRole role
+            @NotNull UserRole role,
+            List<Department> departments
     ) {}
 
     public record UpdateUserStatusRequest(boolean active) {}
+    public record UpdateUserDepartmentsRequest(@NotNull List<Department> departments) {}
 
     @GetMapping("/auth/setup-status")
     public IdentityService.SetupStatusResponse setupStatus() {
@@ -102,11 +106,31 @@ public class AuthController {
         return identityService.listAll();
     }
 
+    @GetMapping("/users/assignable")
+    public List<UserLookupApi.OperatorInfo> listAssignable() {
+        return identityService.listActiveOperators();
+    }
+
     @PostMapping("/users")
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasRole('ADMIN')")
     public IdentityService.UserSummary createUser(@Valid @RequestBody CreateUserRequest request) {
-        return identityService.createUser(request.email(), request.password(), request.fullName(), request.role());
+        return identityService.createUser(
+                request.email(),
+                request.password(),
+                request.fullName(),
+                request.role(),
+                request.departments()
+        );
+    }
+
+    @PatchMapping("/users/{id}/departments")
+    @PreAuthorize("hasRole('ADMIN')")
+    public IdentityService.UserSummary updateDepartments(
+            @PathVariable UUID id,
+            @Valid @RequestBody UpdateUserDepartmentsRequest request
+    ) {
+        return identityService.updateDepartments(id, request.departments());
     }
 
     @PatchMapping("/users/{id}/status")
