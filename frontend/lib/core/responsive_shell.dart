@@ -166,19 +166,19 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
                           message: 'Ir para o Início',
                           child: InkWell(
                             onTap: () => _navigateTo(0),
-                            child: Padding(
+                            child: Container(
+                              width: double.infinity,
+                              constraints: const BoxConstraints(minHeight: 68),
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 18,
-                                vertical: 18,
+                                horizontal: 16,
+                                vertical: 14,
                               ),
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: ProviderBrandWidget(
-                                  branding: widget.session.branding,
-                                  maxLogoHeight: 34,
-                                  maxLogoWidth: 185,
-                                  fontSize: 19,
-                                ),
+                              alignment: Alignment.center,
+                              child: ProviderBrandWidget(
+                                branding: widget.session.branding,
+                                maxLogoHeight: 36,
+                                maxLogoWidth: 192,
+                                fontSize: 20,
                               ),
                             ),
                           ),
@@ -262,15 +262,16 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
 
         return Scaffold(
           appBar: AppBar(
+            centerTitle: true,
             title: InkWell(
               onTap: () => _navigateTo(0),
               borderRadius: BorderRadius.circular(8),
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
                 child: ProviderBrandWidget(
                   branding: widget.session.branding,
                   maxLogoHeight: 28,
-                  maxLogoWidth: 160,
+                  maxLogoWidth: 180,
                   fontSize: 18,
                 ),
               ),
@@ -290,16 +291,22 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
                   DrawerHeader(
                     margin: EdgeInsets.zero,
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         InkWell(
                           onTap: () => _navigateTo(0, closeDrawer: true),
-                          child: ProviderBrandWidget(
-                            branding: widget.session.branding,
-                            maxLogoHeight: 34,
-                            maxLogoWidth: 200,
-                            fontSize: 19,
+                          borderRadius: BorderRadius.circular(8),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Center(
+                              child: ProviderBrandWidget(
+                                branding: widget.session.branding,
+                                maxLogoHeight: 36,
+                                maxLogoWidth: 220,
+                                fontSize: 20,
+                              ),
+                            ),
                           ),
                         ),
                         Column(

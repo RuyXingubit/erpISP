@@ -499,7 +499,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Align(
-        alignment: Alignment.topLeft,
+        alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
           child: Column(
@@ -650,7 +650,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Align(
-        alignment: Alignment.topLeft,
+        alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 500),
           child: Column(
@@ -758,7 +758,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Align(
-        alignment: Alignment.topLeft,
+        alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 480),
           child: Column(

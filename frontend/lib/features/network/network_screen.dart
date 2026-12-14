@@ -286,34 +286,40 @@ class _NetworkScreenState extends State<NetworkScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const Expanded(
-                child: Text(
-                  'Rede',
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-                ),
+              const Text(
+                'Rede',
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
               ),
-              if (!_creatingNas && _editingProfile == null) ...[
-                OutlinedButton.icon(
-                  onPressed: _load,
-                  icon: const Icon(Icons.refresh, size: 18),
-                  label: const Text('Atualizar'),
+              if (!_creatingNas && _editingProfile == null)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _load,
+                      icon: const Icon(Icons.refresh, size: 18),
+                      label: const Text('Atualizar'),
+                    ),
+                    if (isAdmin)
+                      FilledButton.icon(
+                        onPressed: _openCreateNas,
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('Novo Concentrador'),
+                      ),
+                  ],
                 ),
-                if (isAdmin) ...[
-                  const SizedBox(width: 8),
-                  FilledButton.icon(
-                    onPressed: _openCreateNas,
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Novo Concentrador'),
-                  ),
-                ],
-              ],
             ],
           ),
           const SizedBox(height: 16),
           Wrap(
             spacing: 8,
+            runSpacing: 8,
             children: [
               for (var i = 0; i < tabLabels.length; i++)
                 ChoiceChip(
@@ -454,7 +460,7 @@ class _NetworkScreenState extends State<NetworkScreen> {
   Widget _buildCreateNasForm() {
     return SingleChildScrollView(
       child: Align(
-        alignment: Alignment.topLeft,
+        alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 500),
           child: Card(
@@ -556,7 +562,7 @@ class _NetworkScreenState extends State<NetworkScreen> {
   Widget _buildEditProfileForm() {
     return SingleChildScrollView(
       child: Align(
-        alignment: Alignment.topLeft,
+        alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 620),
           child: Card(

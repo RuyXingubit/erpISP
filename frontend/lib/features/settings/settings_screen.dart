@@ -255,33 +255,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const Expanded(
-                child: Text(
-                  'Configurações',
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-                ),
+              const Text(
+                'Configurações',
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
               ),
-              if (_activeTab == 1 && !_creatingUser)
-                FilledButton.icon(
-                  onPressed: _openUserForm,
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Novo Usuário'),
+              if (_activeTab > 0 && !_creatingUser)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (_activeTab == 1)
+                      FilledButton.icon(
+                        onPressed: _openUserForm,
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('Novo Usuário'),
+                      ),
+                    OutlinedButton.icon(
+                      onPressed: _loadUsersAndLogs,
+                      icon: const Icon(Icons.refresh, size: 18),
+                      label: const Text('Atualizar'),
+                    ),
+                  ],
                 ),
-              if (_activeTab > 0 && !_creatingUser) ...[
-                const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  onPressed: _loadUsersAndLogs,
-                  icon: const Icon(Icons.refresh, size: 18),
-                  label: const Text('Atualizar'),
-                ),
-              ],
             ],
           ),
           const SizedBox(height: 16),
           Wrap(
             spacing: 8,
+            runSpacing: 8,
             children: [
               ChoiceChip(
                 label: const Text('Provedor'),
@@ -322,7 +329,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     return SingleChildScrollView(
       child: Align(
-        alignment: Alignment.topLeft,
+        alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
           child: Card(
@@ -331,7 +338,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: Form(
                 key: _providerFormKey,
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (_providerError != null) ...[
                       Container(
@@ -355,11 +362,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           (v == null || v.trim().isEmpty) ? 'Informe o nome do provedor' : null,
                     ),
                     const SizedBox(height: 20),
-                    Wrap(
-                      spacing: 16,
-                      runSpacing: 16,
-                      children: [
-                        _LogoUploadBox(
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final lightBox = _LogoUploadBox(
                           title: 'Logotipo — Tema Claro',
                           darkBackground: false,
                           preview: ProviderBrandWidget(
@@ -388,8 +393,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   _syncGuard();
                                 }
                               : null,
-                        ),
-                        _LogoUploadBox(
+                        );
+                        final darkBox = _LogoUploadBox(
                           title: 'Logotipo — Tema Escuro',
                           darkBackground: true,
                           preview: ProviderBrandWidget(
@@ -418,8 +423,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   _syncGuard();
                                 }
                               : null,
-                        ),
-                      ],
+                        );
+
+                        if (constraints.maxWidth >= 560) {
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: lightBox),
+                              const SizedBox(width: 16),
+                              Expanded(child: darkBox),
+                            ],
+                          );
+                        }
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            lightBox,
+                            const SizedBox(height: 16),
+                            darkBox,
+                          ],
+                        );
+                      },
                     ),
                     const SizedBox(height: 12),
                     SwitchListTile(
@@ -432,7 +456,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       },
                     ),
                     const SizedBox(height: 16),
-                    Row(
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         FilledButton(
                           onPressed: (!_isProviderDirty || _savingProvider)
@@ -448,8 +475,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 )
                               : const Text('Salvar'),
                         ),
-                        if (_isProviderDirty) ...[
-                          const SizedBox(width: 12),
+                        if (_isProviderDirty)
                           TextButton(
                             onPressed: () {
                               _resetProviderFormToSaved();
@@ -457,7 +483,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             },
                             child: const Text('Descartar alterações'),
                           ),
-                        ],
                       ],
                     ),
                   ],
@@ -473,7 +498,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _buildCreateUserForm() {
     return SingleChildScrollView(
       child: Align(
-        alignment: Alignment.topLeft,
+        alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 480),
           child: Card(
@@ -647,49 +672,47 @@ class _LogoUploadBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: 320,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-          const SizedBox(height: 8),
-          Container(
-            height: 76,
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            alignment: Alignment.centerLeft,
-            decoration: BoxDecoration(
-              color: darkBackground ? const Color(0xFF0F172A) : Colors.white,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: darkBackground ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
-              ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+        const SizedBox(height: 8),
+        Container(
+          height: 76,
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: darkBackground ? const Color(0xFF0F172A) : Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: darkBackground ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
             ),
-            child: preview,
           ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              OutlinedButton.icon(
-                onPressed: onPick,
-                icon: const Icon(Icons.upload_outlined, size: 16),
-                label: Text(hasLogo ? 'Trocar imagem' : 'Enviar imagem'),
-              ),
-              if (onRemove != null) ...[
-                const SizedBox(width: 8),
-                TextButton(
-                  onPressed: onRemove,
-                  child: const Text(
-                    'Remover',
-                    style: TextStyle(color: Color(0xFFDC2626)),
-                  ),
+          child: preview,
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              onPressed: onPick,
+              icon: const Icon(Icons.upload_outlined, size: 16),
+              label: Text(hasLogo ? 'Trocar imagem' : 'Enviar imagem'),
+            ),
+            if (onRemove != null)
+              TextButton(
+                onPressed: onRemove,
+                child: const Text(
+                  'Remover',
+                  style: TextStyle(color: Color(0xFFDC2626)),
                 ),
-              ],
-            ],
-          ),
-        ],
-      ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 }

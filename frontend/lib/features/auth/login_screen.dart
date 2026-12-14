@@ -53,12 +53,11 @@ class _LoginScreenState extends State<LoginScreen> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Align(
-                        alignment: Alignment.centerLeft,
+                      Center(
                         child: ProviderBrandWidget(
                           branding: widget.session.branding,
-                          maxLogoHeight: 42,
-                          maxLogoWidth: 240,
+                          maxLogoHeight: 44,
+                          maxLogoWidth: 260,
                           fontSize: 22,
                         ),
                       ),

@@ -276,11 +276,13 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 'Clientes',
                 style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
               ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  SizedBox(
-                    width: 260,
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 260),
                     child: TextField(
                       controller: _searchCtrl,
                       decoration: InputDecoration(
@@ -299,7 +301,6 @@ class _CustomersScreenState extends State<CustomersScreen> {
                       onSubmitted: (_) => _load(),
                     ),
                   ),
-                  const SizedBox(width: 12),
                   FilledButton.icon(
                     onPressed: () => _openForm(),
                     icon: const Icon(Icons.add, size: 18),
@@ -403,11 +404,11 @@ class _CustomersScreenState extends State<CustomersScreen> {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Align(
-        alignment: Alignment.topLeft,
+        alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 680),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
                 children: [
@@ -429,222 +430,283 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   padding: const EdgeInsets.all(24),
                   child: Form(
                     key: _formKey,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (_formError != null) ...[
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFEF2F2),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: const Color(0xFFFECACA)),
-                            ),
-                            child: Text(
-                              _formError!,
-                              style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 13),
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                        ],
-                        Row(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final compact = constraints.maxWidth < 460;
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            SizedBox(
-                              width: 110,
-                              child: DropdownButtonFormField<String>(
-                                initialValue: _personType,
-                                decoration: const InputDecoration(labelText: 'Tipo'),
-                                items: const [
-                                  DropdownMenuItem(value: 'PF', child: Text('PF')),
-                                  DropdownMenuItem(value: 'PJ', child: Text('PJ')),
-                                ],
-                                onChanged: isEdit
-                                    ? null
-                                    : (v) {
-                                        setState(() => _personType = v ?? 'PF');
-                                        _syncGuard();
-                                      },
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextFormField(
-                                controller: _docCtrl,
-                                enabled: !isEdit,
-                                decoration: InputDecoration(
-                                  labelText: _personType == 'PF' ? 'CPF' : 'CNPJ',
+                            if (_formError != null) ...[
+                              Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFEF2F2),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: const Color(0xFFFECACA)),
                                 ),
-                                validator: (v) =>
-                                    (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                                child: Text(
+                                  _formError!,
+                                  style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 13),
+                                ),
                               ),
+                              const SizedBox(height: 16),
+                            ],
+                            Row(
+                              children: [
+                                SizedBox(
+                                  width: 110,
+                                  child: DropdownButtonFormField<String>(
+                                    initialValue: _personType,
+                                    decoration: const InputDecoration(labelText: 'Tipo'),
+                                    items: const [
+                                      DropdownMenuItem(value: 'PF', child: Text('PF')),
+                                      DropdownMenuItem(value: 'PJ', child: Text('PJ')),
+                                    ],
+                                    onChanged: isEdit
+                                        ? null
+                                        : (v) {
+                                            setState(() => _personType = v ?? 'PF');
+                                            _syncGuard();
+                                          },
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: TextFormField(
+                                    controller: _docCtrl,
+                                    enabled: !isEdit,
+                                    decoration: InputDecoration(
+                                      labelText: _personType == 'PF' ? 'CPF' : 'CNPJ',
+                                    ),
+                                    validator: (v) =>
+                                        (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        TextFormField(
-                          controller: _nameCtrl,
-                          decoration: const InputDecoration(labelText: 'Nome / Razão Social'),
-                          validator: (v) =>
-                              (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextFormField(
+                            const SizedBox(height: 12),
+                            TextFormField(
+                              controller: _nameCtrl,
+                              decoration: const InputDecoration(labelText: 'Nome / Razão Social'),
+                              validator: (v) =>
+                                  (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                            ),
+                            const SizedBox(height: 12),
+                            if (compact) ...[
+                              TextFormField(
                                 controller: _phoneCtrl,
                                 decoration: const InputDecoration(labelText: 'Telefone'),
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextFormField(
+                              const SizedBox(height: 12),
+                              TextFormField(
                                 controller: _emailCtrl,
                                 decoration: const InputDecoration(labelText: 'E-mail'),
                               ),
-                            ),
-                          ],
-                        ),
-                        if (isEdit) ...[
-                          const SizedBox(height: 8),
-                          SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('Ativo'),
-                            value: _active,
-                            onChanged: (v) {
-                              setState(() => _active = v);
-                              _syncGuard();
-                            },
-                          ),
-                        ],
-                        const Divider(height: 28),
-                        const Text(
-                          'Endereço',
-                          style: TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              flex: 3,
-                              child: TextFormField(
-                                controller: _streetCtrl,
-                                decoration: const InputDecoration(labelText: 'Logradouro'),
-                                validator: (v) =>
-                                    (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                            ] else
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextFormField(
+                                      controller: _phoneCtrl,
+                                      decoration: const InputDecoration(labelText: 'Telefone'),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: TextFormField(
+                                      controller: _emailCtrl,
+                                      decoration: const InputDecoration(labelText: 'E-mail'),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextFormField(
-                                controller: _numCtrl,
-                                decoration: const InputDecoration(labelText: 'Número'),
-                                validator: (v) =>
-                                    (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                            if (isEdit) ...[
+                              const SizedBox(height: 8),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('Ativo'),
+                                value: _active,
+                                onChanged: (v) {
+                                  setState(() => _active = v);
+                                  _syncGuard();
+                                },
                               ),
+                            ],
+                            const Divider(height: 28),
+                            const Text(
+                              'Endereço',
+                              style: TextStyle(fontWeight: FontWeight.bold),
                             ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextFormField(
+                            const SizedBox(height: 12),
+                            Row(
+                              children: [
+                                Expanded(
+                                  flex: 3,
+                                  child: TextFormField(
+                                    controller: _streetCtrl,
+                                    decoration: const InputDecoration(labelText: 'Logradouro'),
+                                    validator: (v) =>
+                                        (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: TextFormField(
+                                    controller: _numCtrl,
+                                    decoration: const InputDecoration(labelText: 'Número'),
+                                    validator: (v) =>
+                                        (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            if (compact) ...[
+                              TextFormField(
                                 controller: _neighCtrl,
                                 decoration: const InputDecoration(labelText: 'Bairro'),
                                 validator: (v) =>
                                     (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextFormField(
-                                controller: _cityCtrl,
-                                decoration: const InputDecoration(labelText: 'Cidade'),
-                                validator: (v) =>
-                                    (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                              const SizedBox(height: 12),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextFormField(
+                                      controller: _cityCtrl,
+                                      decoration: const InputDecoration(labelText: 'Cidade'),
+                                      validator: (v) =>
+                                          (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  SizedBox(
+                                    width: 80,
+                                    child: TextFormField(
+                                      controller: _stateCtrl,
+                                      decoration: const InputDecoration(labelText: 'UF'),
+                                      validator: (v) =>
+                                          (v == null || v.trim().length != 2) ? 'UF' : null,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            SizedBox(
-                              width: 80,
-                              child: TextFormField(
-                                controller: _stateCtrl,
-                                decoration: const InputDecoration(labelText: 'UF'),
-                                validator: (v) =>
-                                    (v == null || v.trim().length != 2) ? 'UF' : null,
+                            ] else
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextFormField(
+                                      controller: _neighCtrl,
+                                      decoration: const InputDecoration(labelText: 'Bairro'),
+                                      validator: (v) =>
+                                          (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: TextFormField(
+                                      controller: _cityCtrl,
+                                      decoration: const InputDecoration(labelText: 'Cidade'),
+                                      validator: (v) =>
+                                          (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  SizedBox(
+                                    width: 80,
+                                    child: TextFormField(
+                                      controller: _stateCtrl,
+                                      decoration: const InputDecoration(labelText: 'UF'),
+                                      validator: (v) =>
+                                          (v == null || v.trim().length != 2) ? 'UF' : null,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            SizedBox(
-                              width: 150,
-                              child: TextFormField(
+                            const SizedBox(height: 12),
+                            if (compact) ...[
+                              TextFormField(
                                 controller: _zipCtrl,
                                 decoration: const InputDecoration(labelText: 'CEP'),
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextFormField(
+                              const SizedBox(height: 12),
+                              TextFormField(
                                 controller: _refCtrl,
                                 decoration:
                                     const InputDecoration(labelText: 'Complemento / Referência'),
                               ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextFormField(
-                                controller: _latCtrl,
-                                decoration: const InputDecoration(labelText: 'Latitude (opcional)'),
-                                keyboardType: const TextInputType.numberWithOptions(
-                                  signed: true,
-                                  decimal: true,
-                                ),
+                            ] else
+                              Row(
+                                children: [
+                                  SizedBox(
+                                    width: 150,
+                                    child: TextFormField(
+                                      controller: _zipCtrl,
+                                      decoration: const InputDecoration(labelText: 'CEP'),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: TextFormField(
+                                      controller: _refCtrl,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Complemento / Referência',
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextFormField(
-                                controller: _lonCtrl,
-                                decoration:
-                                    const InputDecoration(labelText: 'Longitude (opcional)'),
-                                keyboardType: const TextInputType.numberWithOptions(
-                                  signed: true,
-                                  decimal: true,
+                            const SizedBox(height: 12),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextFormField(
+                                    controller: _latCtrl,
+                                    decoration:
+                                        const InputDecoration(labelText: 'Latitude (opcional)'),
+                                    keyboardType: const TextInputType.numberWithOptions(
+                                      signed: true,
+                                      decimal: true,
+                                    ),
+                                  ),
                                 ),
-                              ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: TextFormField(
+                                    controller: _lonCtrl,
+                                    decoration:
+                                        const InputDecoration(labelText: 'Longitude (opcional)'),
+                                    keyboardType: const TextInputType.numberWithOptions(
+                                      signed: true,
+                                      decimal: true,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 22),
+                            Row(
+                              children: [
+                                FilledButton(
+                                  onPressed: _saving ? null : () => _saveForm(),
+                                  child: _saving
+                                      ? const SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(strokeWidth: 2),
+                                        )
+                                      : const Text('Salvar'),
+                                ),
+                                const SizedBox(width: 12),
+                                TextButton(
+                                  onPressed: _requestCloseForm,
+                                  child: const Text('Cancelar'),
+                                ),
+                              ],
                             ),
                           ],
-                        ),
-                        const SizedBox(height: 22),
-                        Row(
-                          children: [
-                            FilledButton(
-                              onPressed: _saving ? null : () => _saveForm(),
-                              child: _saving
-                                  ? const SizedBox(
-                                      width: 16,
-                                      height: 16,
-                                      child: CircularProgressIndicator(strokeWidth: 2),
-                                    )
-                                  : const Text('Salvar'),
-                            ),
-                            const SizedBox(width: 12),
-                            TextButton(
-                              onPressed: _requestCloseForm,
-                              child: const Text('Cancelar'),
-                            ),
-                          ],
-                        ),
-                      ],
+                        );
+                      },
                     ),
                   ),
                 ),

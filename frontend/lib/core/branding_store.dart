@@ -87,9 +87,9 @@ class ProviderBrandWidget extends StatelessWidget {
   const ProviderBrandWidget({
     super.key,
     required this.branding,
-    this.maxLogoHeight = 32,
-    this.maxLogoWidth = 170,
-    this.fontSize = 19,
+    this.maxLogoHeight = 34,
+    this.maxLogoWidth = 188,
+    this.fontSize = 20,
     this.forceDarkTheme,
     this.overrideName,
     this.overrideLogoOnly,
@@ -124,50 +124,62 @@ class ProviderBrandWidget extends StatelessWidget {
 
         final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
 
+        Widget brandContent;
         if (activeLogo != null && logoOnly) {
-          return ConstrainedBox(
+          brandContent = ConstrainedBox(
             constraints: BoxConstraints(
               maxHeight: maxLogoHeight,
               maxWidth: maxLogoWidth,
             ),
             child: activeLogo,
           );
-        }
-
-        if (activeLogo != null) {
-          return Row(
+        } else if (activeLogo != null) {
+          brandContent = Row(
             mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
               ConstrainedBox(
                 constraints: BoxConstraints(
                   maxHeight: maxLogoHeight,
-                  maxWidth: maxLogoHeight * 2.5,
+                  maxWidth: maxLogoHeight * 2.4,
                 ),
                 child: activeLogo,
               ),
               const SizedBox(width: 10),
-              Flexible(
-                child: Text(
-                  displayName,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: fontSize,
-                    fontWeight: FontWeight.bold,
-                    color: textColor,
-                  ),
+              Text(
+                displayName,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: fontSize,
+                  fontWeight: FontWeight.bold,
+                  color: textColor,
                 ),
               ),
             ],
           );
+        } else {
+          brandContent = Text(
+            displayName,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: fontSize,
+              fontWeight: FontWeight.bold,
+              letterSpacing: -0.3,
+              color: textColor,
+            ),
+          );
         }
 
-        return Text(
-          displayName,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: fontSize,
-            fontWeight: FontWeight.bold,
-            color: textColor,
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxLogoWidth),
+          child: Center(
+            widthFactor: 1.0,
+            heightFactor: 1.0,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.center,
+              child: brandContent,
+            ),
           ),
         );
       },
@@ -179,12 +191,14 @@ class ProviderBrandWidget extends StatelessWidget {
       return Image.memory(
         overrideBytes,
         fit: BoxFit.contain,
+        alignment: Alignment.center,
       );
     }
     if (savedUrl != null && savedUrl.isNotEmpty) {
       return Image.network(
         savedUrl,
         fit: BoxFit.contain,
+        alignment: Alignment.center,
         errorBuilder: (_, _, _) => const SizedBox.shrink(),
       );
     }

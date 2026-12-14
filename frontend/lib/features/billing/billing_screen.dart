@@ -459,7 +459,7 @@ class _BillingScreenState extends State<BillingScreen> {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Align(
-        alignment: Alignment.topLeft,
+        alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 440),
           child: Column(
@@ -528,7 +528,7 @@ class _BillingScreenState extends State<BillingScreen> {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Align(
-        alignment: Alignment.topLeft,
+        alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 480),
           child: Column(
@@ -619,7 +619,7 @@ class _BillingScreenState extends State<BillingScreen> {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Align(
-        alignment: Alignment.topLeft,
+        alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 460),
           child: Column(

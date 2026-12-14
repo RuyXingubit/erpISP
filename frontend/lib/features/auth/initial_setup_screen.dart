@@ -131,36 +131,49 @@ class _InitialSetupScreenState extends State<InitialSetupScreen> {
                             (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
                       ),
                       const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () async {
-                                final picked = await pickLogoImage(context);
-                                if (picked != null) setState(() => _lightLogo = picked);
-                              },
-                              icon: const Icon(Icons.light_mode_outlined, size: 16),
-                              label: Text(
-                                _lightLogo != null ? _lightLogo!.name : 'Logo claro (opcional)',
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final lightBtn = OutlinedButton.icon(
+                            onPressed: () async {
+                              final picked = await pickLogoImage(context);
+                              if (picked != null) setState(() => _lightLogo = picked);
+                            },
+                            icon: const Icon(Icons.light_mode_outlined, size: 16),
+                            label: Text(
+                              _lightLogo != null ? _lightLogo!.name : 'Logo claro (opcional)',
+                              overflow: TextOverflow.ellipsis,
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () async {
-                                final picked = await pickLogoImage(context);
-                                if (picked != null) setState(() => _darkLogo = picked);
-                              },
-                              icon: const Icon(Icons.dark_mode_outlined, size: 16),
-                              label: Text(
-                                _darkLogo != null ? _darkLogo!.name : 'Logo escuro (opcional)',
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                          );
+                          final darkBtn = OutlinedButton.icon(
+                            onPressed: () async {
+                              final picked = await pickLogoImage(context);
+                              if (picked != null) setState(() => _darkLogo = picked);
+                            },
+                            icon: const Icon(Icons.dark_mode_outlined, size: 16),
+                            label: Text(
+                              _darkLogo != null ? _darkLogo!.name : 'Logo escuro (opcional)',
+                              overflow: TextOverflow.ellipsis,
                             ),
-                          ),
-                        ],
+                          );
+
+                          if (constraints.maxWidth >= 360) {
+                            return Row(
+                              children: [
+                                Expanded(child: lightBtn),
+                                const SizedBox(width: 8),
+                                Expanded(child: darkBtn),
+                              ],
+                            );
+                          }
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              lightBtn,
+                              const SizedBox(height: 8),
+                              darkBtn,
+                            ],
+                          );
+                        },
                       ),
                       if (_lightLogo != null || _darkLogo != null)
                         SwitchListTile(

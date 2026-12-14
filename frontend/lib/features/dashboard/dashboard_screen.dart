@@ -101,57 +101,75 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ],
           ),
           const SizedBox(height: 20),
-          Wrap(
-            spacing: 16,
-            runSpacing: 16,
-            children: [
-              _MetricCard(
-                title: 'Clientes',
-                value: '$_customersCount',
-                icon: Icons.people_outline,
-                color: const Color(0xFF1D4ED8),
-                onTap: () => widget.onNavigate(1),
-              ),
-              _MetricCard(
-                title: 'Contratos Ativos',
-                value: '$_activeContracts',
-                subtitle: _blockedContracts > 0 ? '$_blockedContracts bloqueado(s)' : null,
-                icon: Icons.description_outlined,
-                color: const Color(0xFF059669),
-                onTap: () => widget.onNavigate(3),
-              ),
-              _MetricCard(
-                title: 'Conectados',
-                value: '$_onlineSessions',
-                icon: Icons.wifi_tethering,
-                color: const Color(0xFF7C3AED),
-                onTap: () => widget.onNavigate(5),
-              ),
-              _MetricCard(
-                title: 'Vencidas',
-                value: 'R\$ ${_formatMoney(_billingSummary['overdueAmount'])}',
-                subtitle: '${_billingSummary['overdueCount'] ?? 0} fatura(s)',
-                icon: Icons.warning_amber_rounded,
-                color: const Color(0xFFDC2626),
-                onTap: () => widget.onNavigate(4),
-              ),
-              _MetricCard(
-                title: 'A Vencer',
-                value: 'R\$ ${_formatMoney(_billingSummary['pendingAmount'])}',
-                subtitle: '${_billingSummary['pendingCount'] ?? 0} fatura(s)',
-                icon: Icons.schedule,
-                color: const Color(0xFFD97706),
-                onTap: () => widget.onNavigate(4),
-              ),
-              _MetricCard(
-                title: 'Recebido',
-                value: 'R\$ ${_formatMoney(_billingSummary['paidAmount'])}',
-                subtitle: '${_billingSummary['paidCount'] ?? 0} fatura(s)',
-                icon: Icons.payments_outlined,
-                color: const Color(0xFF0D9488),
-                onTap: () => widget.onNavigate(4),
-              ),
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final maxW = constraints.maxWidth;
+              final int cols = maxW >= 860
+                  ? 3
+                  : maxW >= 540
+                      ? 2
+                      : 1;
+              final cardWidth = (maxW - (16 * (cols - 1))) / cols;
+
+              return Wrap(
+                spacing: 16,
+                runSpacing: 16,
+                children: [
+                  _MetricCard(
+                    width: cardWidth,
+                    title: 'Clientes',
+                    value: '$_customersCount',
+                    icon: Icons.people_outline,
+                    color: const Color(0xFF1D4ED8),
+                    onTap: () => widget.onNavigate(1),
+                  ),
+                  _MetricCard(
+                    width: cardWidth,
+                    title: 'Contratos Ativos',
+                    value: '$_activeContracts',
+                    subtitle: _blockedContracts > 0 ? '$_blockedContracts bloqueado(s)' : null,
+                    icon: Icons.description_outlined,
+                    color: const Color(0xFF059669),
+                    onTap: () => widget.onNavigate(3),
+                  ),
+                  _MetricCard(
+                    width: cardWidth,
+                    title: 'Conectados',
+                    value: '$_onlineSessions',
+                    icon: Icons.wifi_tethering,
+                    color: const Color(0xFF7C3AED),
+                    onTap: () => widget.onNavigate(5),
+                  ),
+                  _MetricCard(
+                    width: cardWidth,
+                    title: 'Vencidas',
+                    value: 'R\$ ${_formatMoney(_billingSummary['overdueAmount'])}',
+                    subtitle: '${_billingSummary['overdueCount'] ?? 0} fatura(s)',
+                    icon: Icons.warning_amber_rounded,
+                    color: const Color(0xFFDC2626),
+                    onTap: () => widget.onNavigate(4),
+                  ),
+                  _MetricCard(
+                    width: cardWidth,
+                    title: 'A Vencer',
+                    value: 'R\$ ${_formatMoney(_billingSummary['pendingAmount'])}',
+                    subtitle: '${_billingSummary['pendingCount'] ?? 0} fatura(s)',
+                    icon: Icons.schedule,
+                    color: const Color(0xFFD97706),
+                    onTap: () => widget.onNavigate(4),
+                  ),
+                  _MetricCard(
+                    width: cardWidth,
+                    title: 'Recebido',
+                    value: 'R\$ ${_formatMoney(_billingSummary['paidAmount'])}',
+                    subtitle: '${_billingSummary['paidCount'] ?? 0} fatura(s)',
+                    icon: Icons.payments_outlined,
+                    color: const Color(0xFF0D9488),
+                    onTap: () => widget.onNavigate(4),
+                  ),
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -166,6 +184,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 }
 
 class _MetricCard extends StatelessWidget {
+  final double width;
   final String title;
   final String value;
   final String? subtitle;
@@ -174,6 +193,7 @@ class _MetricCard extends StatelessWidget {
   final VoidCallback onTap;
 
   const _MetricCard({
+    required this.width,
     required this.title,
     required this.value,
     this.subtitle,
@@ -185,7 +205,7 @@ class _MetricCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 260,
+      width: width,
       child: Card(
         clipBehavior: Clip.antiAlias,
         child: InkWell(
