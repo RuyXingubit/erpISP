@@ -3,6 +3,8 @@
 .env.local
 *.pem
 *.key
+id_rsa*
+id_ed25519*
 
 # Java / Maven (Backend)
 backend/target/
