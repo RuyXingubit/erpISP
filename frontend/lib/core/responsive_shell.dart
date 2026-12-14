@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
-import '../features/admin/admin_screen.dart';
 import '../features/billing/billing_screen.dart';
 import '../features/contracts/contracts_screen.dart';
 import '../features/customers/customers_screen.dart';
 import '../features/dashboard/dashboard_screen.dart';
 import '../features/network/network_screen.dart';
 import '../features/plans/plans_screen.dart';
+import '../features/settings/settings_screen.dart';
+import 'branding_store.dart';
 import 'session_store.dart';
 import 'theme.dart';
+import 'unsaved_changes_controller.dart';
 
 class ResponsiveShell extends StatefulWidget {
   final SessionStore session;
@@ -21,7 +23,7 @@ class ResponsiveShell extends StatefulWidget {
 class _NavItem {
   final String label;
   final IconData icon;
-  final Widget Function() builder;
+  final Widget Function(Key key) builder;
 
   const _NavItem({
     required this.label,
@@ -31,51 +33,103 @@ class _NavItem {
 }
 
 class _ResponsiveShellState extends State<ResponsiveShell> {
+  final UnsavedChangesController _guard = UnsavedChangesController();
   int _selectedIndex = 0;
+  int _navigationEpoch = 0;
+
+  @override
+  void dispose() {
+    _guard.clear();
+    _guard.dispose();
+    super.dispose();
+  }
+
+  Future<void> _navigateTo(int targetIndex, {bool closeDrawer = false}) async {
+    if (closeDrawer && Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+    final allowed = await _guard.confirmNavigation(context);
+    if (!allowed || !mounted) return;
+    setState(() {
+      _selectedIndex = targetIndex;
+      _navigationEpoch++;
+    });
+  }
+
+  Future<void> _handleLogout() async {
+    final allowed = await _guard.confirmNavigation(context);
+    if (!allowed || !mounted) return;
+    widget.session.logout();
+  }
 
   List<_NavItem> _buildNavItems() {
     final items = <_NavItem>[
       _NavItem(
         label: 'Início',
         icon: Icons.grid_view_outlined,
-        builder: () => DashboardScreen(
+        builder: (key) => DashboardScreen(
+          key: key,
           session: widget.session,
-          onNavigate: (i) => setState(() => _selectedIndex = i),
+          onNavigate: (i) => _navigateTo(i),
         ),
       ),
       _NavItem(
         label: 'Clientes',
         icon: Icons.people_outline,
-        builder: () => CustomersScreen(session: widget.session),
+        builder: (key) => CustomersScreen(
+          key: key,
+          session: widget.session,
+          guard: _guard,
+        ),
       ),
       _NavItem(
         label: 'Planos',
         icon: Icons.speed_outlined,
-        builder: () => PlansScreen(session: widget.session),
+        builder: (key) => PlansScreen(
+          key: key,
+          session: widget.session,
+          guard: _guard,
+        ),
       ),
       _NavItem(
         label: 'Contratos',
         icon: Icons.description_outlined,
-        builder: () => ContractsScreen(session: widget.session),
+        builder: (key) => ContractsScreen(
+          key: key,
+          session: widget.session,
+          guard: _guard,
+        ),
       ),
       _NavItem(
         label: 'Financeiro',
         icon: Icons.payments_outlined,
-        builder: () => BillingScreen(session: widget.session),
+        builder: (key) => BillingScreen(
+          key: key,
+          session: widget.session,
+          guard: _guard,
+        ),
       ),
       _NavItem(
         label: 'Rede',
         icon: Icons.router_outlined,
-        builder: () => NetworkScreen(session: widget.session),
+        builder: (key) => NetworkScreen(
+          key: key,
+          session: widget.session,
+          guard: _guard,
+        ),
       ),
     ];
 
     if (widget.session.isAdmin) {
       items.add(
         _NavItem(
-          label: 'Usuários',
-          icon: Icons.manage_accounts_outlined,
-          builder: () => AdminScreen(session: widget.session),
+          label: 'Configurações',
+          icon: Icons.settings_outlined,
+          builder: (key) => SettingsScreen(
+            key: key,
+            session: widget.session,
+            guard: _guard,
+          ),
         ),
       );
     }
@@ -87,6 +141,7 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
     final items = _buildNavItems();
     final safeIndex = _selectedIndex >= items.length ? 0 : _selectedIndex;
     final user = widget.session.user;
+    final pageKey = ValueKey('page_${safeIndex}_$_navigationEpoch');
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -97,7 +152,7 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
             body: Row(
               children: [
                 Container(
-                  width: 220,
+                  width: 224,
                   decoration: const BoxDecoration(
                     color: Colors.white,
                     border: Border(right: BorderSide(color: Color(0xFFE2E8F0))),
@@ -105,20 +160,28 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.router_outlined,
-                              color: Theme.of(context).colorScheme.primary,
+                      Material(
+                        color: Colors.transparent,
+                        child: Tooltip(
+                          message: 'Ir para o Início',
+                          child: InkWell(
+                            onTap: () => _navigateTo(0),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 18,
+                                vertical: 18,
+                              ),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: ProviderBrandWidget(
+                                  branding: widget.session.branding,
+                                  maxLogoHeight: 34,
+                                  maxLogoWidth: 185,
+                                  fontSize: 19,
+                                ),
+                              ),
                             ),
-                            const SizedBox(width: 10),
-                            const Text(
-                              'erpISP',
-                              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                       const Divider(height: 1),
@@ -146,7 +209,7 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
                                     fontWeight: selected ? FontWeight.bold : FontWeight.w500,
                                   ),
                                 ),
-                                onTap: () => setState(() => _selectedIndex = idx),
+                                onTap: () => _navigateTo(idx),
                               ),
                             );
                           },
@@ -180,7 +243,7 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
                             SizedBox(
                               width: double.infinity,
                               child: OutlinedButton.icon(
-                                onPressed: widget.session.logout,
+                                onPressed: _handleLogout,
                                 icon: const Icon(Icons.logout, size: 16),
                                 label: const Text('Sair'),
                               ),
@@ -191,7 +254,7 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
                     ],
                   ),
                 ),
-                Expanded(child: items[safeIndex].builder()),
+                Expanded(child: items[safeIndex].builder(pageKey)),
               ],
             ),
           );
@@ -199,11 +262,23 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
 
         return Scaffold(
           appBar: AppBar(
-            title: Text(items[safeIndex].label),
+            title: InkWell(
+              onTap: () => _navigateTo(0),
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+                child: ProviderBrandWidget(
+                  branding: widget.session.branding,
+                  maxLogoHeight: 28,
+                  maxLogoWidth: 160,
+                  fontSize: 18,
+                ),
+              ),
+            ),
             actions: [
               IconButton(
                 tooltip: 'Sair',
-                onPressed: widget.session.logout,
+                onPressed: _handleLogout,
                 icon: const Icon(Icons.logout),
               ),
             ],
@@ -212,25 +287,52 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
             child: SafeArea(
               child: ListView(
                 children: [
-                  UserAccountsDrawerHeader(
-                    accountName: Text(user?.fullName ?? ''),
-                    accountEmail: Text(user?.email ?? ''),
+                  DrawerHeader(
+                    margin: EdgeInsets.zero,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        InkWell(
+                          onTap: () => _navigateTo(0, closeDrawer: true),
+                          child: ProviderBrandWidget(
+                            branding: widget.session.branding,
+                            maxLogoHeight: 34,
+                            maxLogoWidth: 200,
+                            fontSize: 19,
+                          ),
+                        ),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              user?.fullName ?? '',
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            Text(
+                              user?.email ?? '',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                   for (var i = 0; i < items.length; i++)
                     ListTile(
                       leading: Icon(items[i].icon),
                       title: Text(items[i].label),
                       selected: i == safeIndex,
-                      onTap: () {
-                        setState(() => _selectedIndex = i);
-                        Navigator.pop(context);
-                      },
+                      onTap: () => _navigateTo(i, closeDrawer: true),
                     ),
                 ],
               ),
             ),
           ),
-          body: items[safeIndex].builder(),
+          body: items[safeIndex].builder(pageKey),
         );
       },
     );

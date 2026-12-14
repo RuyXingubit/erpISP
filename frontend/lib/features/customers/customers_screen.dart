@@ -2,11 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/session_store.dart';
 import '../../core/theme.dart';
+import '../../core/unsaved_changes_controller.dart';
 
 class CustomersScreen extends StatefulWidget {
   final SessionStore session;
+  final UnsavedChangesController guard;
 
-  const CustomersScreen({super.key, required this.session});
+  const CustomersScreen({
+    super.key,
+    required this.session,
+    required this.guard,
+  });
 
   @override
   State<CustomersScreen> createState() => _CustomersScreenState();
@@ -18,16 +24,206 @@ class _CustomersScreenState extends State<CustomersScreen> {
   String? _error;
   List<Map<String, dynamic>> _customers = const [];
 
+  // Estado do formulário inline
+  bool _formOpen = false;
+  Map<String, dynamic>? _editingCustomer;
+  Map<String, dynamic>? _editingAddress;
+  final _formKey = GlobalKey<FormState>();
+
+  String _personType = 'PF';
+  bool _active = true;
+  final _docCtrl = TextEditingController();
+  final _nameCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController();
+  final _streetCtrl = TextEditingController();
+  final _numCtrl = TextEditingController();
+  final _neighCtrl = TextEditingController();
+  final _cityCtrl = TextEditingController();
+  final _stateCtrl = TextEditingController(text: 'SP');
+  final _zipCtrl = TextEditingController();
+  final _refCtrl = TextEditingController();
+  final _latCtrl = TextEditingController();
+  final _lonCtrl = TextEditingController();
+
+  String _initialSnapshot = '';
+  bool _saving = false;
+  String? _formError;
+
+  List<TextEditingController> get _formControllers => [
+        _docCtrl,
+        _nameCtrl,
+        _phoneCtrl,
+        _emailCtrl,
+        _streetCtrl,
+        _numCtrl,
+        _neighCtrl,
+        _cityCtrl,
+        _stateCtrl,
+        _zipCtrl,
+        _refCtrl,
+        _latCtrl,
+        _lonCtrl,
+      ];
+
   @override
   void initState() {
     super.initState();
+    for (final c in _formControllers) {
+      c.addListener(_syncGuard);
+    }
     _load();
   }
 
   @override
   void dispose() {
+    widget.guard.clear();
     _searchCtrl.dispose();
+    for (final c in _formControllers) {
+      c.dispose();
+    }
     super.dispose();
+  }
+
+  String _computeSnapshot() {
+    return [
+      _personType,
+      _active.toString(),
+      ..._formControllers.map((c) => c.text.trim()),
+    ].join('|');
+  }
+
+  void _syncGuard() {
+    if (!mounted || !_formOpen) return;
+    final dirty = _computeSnapshot() != _initialSnapshot;
+    widget.guard.update(
+      isDirty: dirty,
+      onSave: _saveForm,
+      onDiscard: _closeFormDirect,
+    );
+  }
+
+  void _openForm({Map<String, dynamic>? existing}) {
+    final addresses =
+        (existing?['addresses'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+    final addr = addresses.isNotEmpty ? addresses.first : null;
+
+    _editingCustomer = existing;
+    _editingAddress = addr;
+    _personType = existing?['personType']?.toString() ?? 'PF';
+    _active = existing?['active'] != false;
+    _docCtrl.text = existing?['document']?.toString() ?? '';
+    _nameCtrl.text = existing?['name']?.toString() ?? '';
+    _phoneCtrl.text = existing?['phone']?.toString() ?? '';
+    _emailCtrl.text = existing?['email']?.toString() ?? '';
+
+    _streetCtrl.text = addr?['street']?.toString() ?? '';
+    _numCtrl.text = addr?['number']?.toString() ?? '';
+    _neighCtrl.text = addr?['neighborhood']?.toString() ?? '';
+    _cityCtrl.text = addr?['city']?.toString() ?? '';
+    _stateCtrl.text = addr?['state']?.toString() ?? 'SP';
+    _zipCtrl.text = addr?['zipCode']?.toString() ?? '';
+    _refCtrl.text = addr?['reference']?.toString() ?? '';
+    _latCtrl.text = addr?['latitude']?.toString() ?? '';
+    _lonCtrl.text = addr?['longitude']?.toString() ?? '';
+
+    _formError = null;
+    _initialSnapshot = _computeSnapshot();
+    setState(() => _formOpen = true);
+    widget.guard.clear();
+  }
+
+  void _closeFormDirect() {
+    _formOpen = false;
+    _editingCustomer = null;
+    _editingAddress = null;
+    _formError = null;
+    widget.guard.clear();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _requestCloseForm() async {
+    final allowed = await widget.guard.confirmNavigation(context);
+    if (!allowed || !mounted) return;
+    _closeFormDirect();
+  }
+
+  Future<bool> _saveForm() async {
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      return false;
+    }
+    setState(() {
+      _saving = true;
+      _formError = null;
+    });
+    try {
+      final lat = _latCtrl.text.trim().isEmpty
+          ? null
+          : double.parse(_latCtrl.text.trim().replaceAll(',', '.'));
+      final lon = _lonCtrl.text.trim().isEmpty
+          ? null
+          : double.parse(_lonCtrl.text.trim().replaceAll(',', '.'));
+      final addrPayload = {
+        'label': _editingAddress?['label']?.toString() ?? 'Instalação',
+        'street': _streetCtrl.text.trim(),
+        'number': _numCtrl.text.trim(),
+        'neighborhood': _neighCtrl.text.trim(),
+        'city': _cityCtrl.text.trim(),
+        'state': _stateCtrl.text.trim().toUpperCase(),
+        'zipCode': _zipCtrl.text.trim(),
+        'reference': _refCtrl.text.trim(),
+        'latitude': lat,
+        'longitude': lon,
+      };
+
+      if (_editingCustomer != null) {
+        final cid = _editingCustomer!['id'].toString();
+        await widget.session.api.put(
+          '/api/customers/$cid',
+          body: {
+            'name': _nameCtrl.text.trim(),
+            'phone': _phoneCtrl.text.trim(),
+            'email': _emailCtrl.text.trim(),
+            'active': _active,
+          },
+        );
+        if (_editingAddress != null) {
+          await widget.session.api.put(
+            '/api/customers/$cid/addresses/${_editingAddress!['id']}',
+            body: addrPayload,
+          );
+        } else {
+          await widget.session.api.post(
+            '/api/customers/$cid/addresses',
+            body: addrPayload,
+          );
+        }
+      } else {
+        await widget.session.api.post(
+          '/api/customers',
+          body: {
+            'personType': _personType,
+            'document': _docCtrl.text.trim(),
+            'name': _nameCtrl.text.trim(),
+            'phone': _phoneCtrl.text.trim(),
+            'email': _emailCtrl.text.trim(),
+            'initialAddress': addrPayload,
+          },
+        );
+      }
+      _saving = false;
+      _closeFormDirect();
+      await _load();
+      return true;
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _formError = e.toString();
+        });
+      }
+      return false;
+    }
   }
 
   Future<void> _load() async {
@@ -59,303 +255,12 @@ class _CustomersScreenState extends State<CustomersScreen> {
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
-  Future<void> _showCustomerDialog({Map<String, dynamic>? existing}) async {
-    final isEdit = existing != null;
-    final addresses =
-        (existing?['addresses'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
-    final existingAddr = addresses.isNotEmpty ? addresses.first : null;
-
-    String personType = existing?['personType']?.toString() ?? 'PF';
-    bool active = existing?['active'] != false;
-    final docCtrl = TextEditingController(text: existing?['document']?.toString() ?? '');
-    final nameCtrl = TextEditingController(text: existing?['name']?.toString() ?? '');
-    final phoneCtrl = TextEditingController(text: existing?['phone']?.toString() ?? '');
-    final emailCtrl = TextEditingController(text: existing?['email']?.toString() ?? '');
-
-    final streetCtrl = TextEditingController(text: existingAddr?['street']?.toString() ?? '');
-    final numCtrl = TextEditingController(text: existingAddr?['number']?.toString() ?? '');
-    final neighCtrl = TextEditingController(text: existingAddr?['neighborhood']?.toString() ?? '');
-    final cityCtrl = TextEditingController(text: existingAddr?['city']?.toString() ?? '');
-    final stateCtrl = TextEditingController(text: existingAddr?['state']?.toString() ?? 'SP');
-    final zipCtrl = TextEditingController(text: existingAddr?['zipCode']?.toString() ?? '');
-    final refCtrl = TextEditingController(text: existingAddr?['reference']?.toString() ?? '');
-    final latCtrl = TextEditingController(text: existingAddr?['latitude']?.toString() ?? '');
-    final lonCtrl = TextEditingController(text: existingAddr?['longitude']?.toString() ?? '');
-    final formKey = GlobalKey<FormState>();
-
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          title: Text(isEdit ? 'Editar Cliente' : 'Novo Cliente'),
-          content: SizedBox(
-            width: 540,
-            child: Form(
-              key: formKey,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      children: [
-                        SizedBox(
-                          width: 100,
-                          child: DropdownButtonFormField<String>(
-                            initialValue: personType,
-                            decoration: const InputDecoration(labelText: 'Tipo'),
-                            items: const [
-                              DropdownMenuItem(value: 'PF', child: Text('PF')),
-                              DropdownMenuItem(value: 'PJ', child: Text('PJ')),
-                            ],
-                            onChanged: isEdit
-                                ? null
-                                : (v) => setModalState(() => personType = v ?? 'PF'),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextFormField(
-                            controller: docCtrl,
-                            enabled: !isEdit,
-                            decoration: InputDecoration(
-                              labelText: personType == 'PF' ? 'CPF' : 'CNPJ',
-                            ),
-                            validator: (v) =>
-                                (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: nameCtrl,
-                      decoration: const InputDecoration(labelText: 'Nome / Razão Social'),
-                      validator: (v) => (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: phoneCtrl,
-                            decoration: const InputDecoration(labelText: 'Telefone'),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextFormField(
-                            controller: emailCtrl,
-                            decoration: const InputDecoration(labelText: 'E-mail'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (isEdit) ...[
-                      const SizedBox(height: 8),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Ativo'),
-                        value: active,
-                        onChanged: (v) => setModalState(() => active = v),
-                      ),
-                    ],
-                    const Divider(height: 24),
-                    const Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        'Endereço',
-                        style: TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          flex: 3,
-                          child: TextFormField(
-                            controller: streetCtrl,
-                            decoration: const InputDecoration(labelText: 'Logradouro'),
-                            validator: (v) =>
-                                (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextFormField(
-                            controller: numCtrl,
-                            decoration: const InputDecoration(labelText: 'Número'),
-                            validator: (v) =>
-                                (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: neighCtrl,
-                            decoration: const InputDecoration(labelText: 'Bairro'),
-                            validator: (v) =>
-                                (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextFormField(
-                            controller: cityCtrl,
-                            decoration: const InputDecoration(labelText: 'Cidade'),
-                            validator: (v) =>
-                                (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        SizedBox(
-                          width: 72,
-                          child: TextFormField(
-                            controller: stateCtrl,
-                            decoration: const InputDecoration(labelText: 'UF'),
-                            validator: (v) =>
-                                (v == null || v.trim().length != 2) ? 'UF' : null,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        SizedBox(
-                          width: 140,
-                          child: TextFormField(
-                            controller: zipCtrl,
-                            decoration: const InputDecoration(labelText: 'CEP'),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextFormField(
-                            controller: refCtrl,
-                            decoration: const InputDecoration(labelText: 'Complemento / Referência'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: latCtrl,
-                            decoration: const InputDecoration(labelText: 'Latitude (opcional)'),
-                            keyboardType: const TextInputType.numberWithOptions(
-                              signed: true,
-                              decimal: true,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextFormField(
-                            controller: lonCtrl,
-                            decoration: const InputDecoration(labelText: 'Longitude (opcional)'),
-                            keyboardType: const TextInputType.numberWithOptions(
-                              signed: true,
-                              decimal: true,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                if (!formKey.currentState!.validate()) return;
-                try {
-                  final lat = latCtrl.text.trim().isEmpty
-                      ? null
-                      : double.parse(latCtrl.text.trim().replaceAll(',', '.'));
-                  final lon = lonCtrl.text.trim().isEmpty
-                      ? null
-                      : double.parse(lonCtrl.text.trim().replaceAll(',', '.'));
-                  final addrPayload = {
-                    'label': existingAddr?['label']?.toString() ?? 'Instalação',
-                    'street': streetCtrl.text.trim(),
-                    'number': numCtrl.text.trim(),
-                    'neighborhood': neighCtrl.text.trim(),
-                    'city': cityCtrl.text.trim(),
-                    'state': stateCtrl.text.trim().toUpperCase(),
-                    'zipCode': zipCtrl.text.trim(),
-                    'reference': refCtrl.text.trim(),
-                    'latitude': lat,
-                    'longitude': lon,
-                  };
-
-                  if (isEdit) {
-                    final cid = existing['id'].toString();
-                    await widget.session.api.put(
-                      '/api/customers/$cid',
-                      body: {
-                        'name': nameCtrl.text.trim(),
-                        'phone': phoneCtrl.text.trim(),
-                        'email': emailCtrl.text.trim(),
-                        'active': active,
-                      },
-                    );
-                    if (existingAddr != null) {
-                      await widget.session.api.put(
-                        '/api/customers/$cid/addresses/${existingAddr['id']}',
-                        body: addrPayload,
-                      );
-                    } else {
-                      await widget.session.api.post(
-                        '/api/customers/$cid/addresses',
-                        body: addrPayload,
-                      );
-                    }
-                  } else {
-                    await widget.session.api.post(
-                      '/api/customers',
-                      body: {
-                        'personType': personType,
-                        'document': docCtrl.text.trim(),
-                        'name': nameCtrl.text.trim(),
-                        'phone': phoneCtrl.text.trim(),
-                        'email': emailCtrl.text.trim(),
-                        'initialAddress': addrPayload,
-                      },
-                    );
-                  }
-                  if (ctx.mounted) Navigator.pop(ctx, true);
-                } catch (e) {
-                  if (ctx.mounted) {
-                    ScaffoldMessenger.of(ctx).showSnackBar(
-                      SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
-                    );
-                  }
-                }
-              },
-              child: const Text('Salvar'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (saved == true) _load();
-  }
-
   @override
   Widget build(BuildContext context) {
+    if (_formOpen) {
+      return _buildInlineForm();
+    }
+
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -396,7 +301,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   ),
                   const SizedBox(width: 12),
                   FilledButton.icon(
-                    onPressed: () => _showCustomerDialog(),
+                    onPressed: () => _openForm(),
                     icon: const Icon(Icons.add, size: 18),
                     label: const Text('Novo Cliente'),
                   ),
@@ -479,7 +384,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                       IconButton(
                                         tooltip: 'Editar',
                                         icon: const Icon(Icons.edit_outlined, size: 20),
-                                        onPressed: () => _showCustomerDialog(existing: c),
+                                        onPressed: () => _openForm(existing: c),
                                       ),
                                     ],
                                   ),
@@ -489,6 +394,264 @@ class _CustomersScreenState extends State<CustomersScreen> {
                           ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildInlineForm() {
+    final isEdit = _editingCustomer != null;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    onPressed: _requestCloseForm,
+                    icon: const Icon(Icons.arrow_back),
+                    tooltip: 'Voltar',
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    isEdit ? 'Editar Cliente' : 'Novo Cliente',
+                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Form(
+                    key: _formKey,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (_formError != null) ...[
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF2F2),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: const Color(0xFFFECACA)),
+                            ),
+                            child: Text(
+                              _formError!,
+                              style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 13),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                        ],
+                        Row(
+                          children: [
+                            SizedBox(
+                              width: 110,
+                              child: DropdownButtonFormField<String>(
+                                initialValue: _personType,
+                                decoration: const InputDecoration(labelText: 'Tipo'),
+                                items: const [
+                                  DropdownMenuItem(value: 'PF', child: Text('PF')),
+                                  DropdownMenuItem(value: 'PJ', child: Text('PJ')),
+                                ],
+                                onChanged: isEdit
+                                    ? null
+                                    : (v) {
+                                        setState(() => _personType = v ?? 'PF');
+                                        _syncGuard();
+                                      },
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: TextFormField(
+                                controller: _docCtrl,
+                                enabled: !isEdit,
+                                decoration: InputDecoration(
+                                  labelText: _personType == 'PF' ? 'CPF' : 'CNPJ',
+                                ),
+                                validator: (v) =>
+                                    (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _nameCtrl,
+                          decoration: const InputDecoration(labelText: 'Nome / Razão Social'),
+                          validator: (v) =>
+                              (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextFormField(
+                                controller: _phoneCtrl,
+                                decoration: const InputDecoration(labelText: 'Telefone'),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: TextFormField(
+                                controller: _emailCtrl,
+                                decoration: const InputDecoration(labelText: 'E-mail'),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (isEdit) ...[
+                          const SizedBox(height: 8),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Ativo'),
+                            value: _active,
+                            onChanged: (v) {
+                              setState(() => _active = v);
+                              _syncGuard();
+                            },
+                          ),
+                        ],
+                        const Divider(height: 28),
+                        const Text(
+                          'Endereço',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              flex: 3,
+                              child: TextFormField(
+                                controller: _streetCtrl,
+                                decoration: const InputDecoration(labelText: 'Logradouro'),
+                                validator: (v) =>
+                                    (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: TextFormField(
+                                controller: _numCtrl,
+                                decoration: const InputDecoration(labelText: 'Número'),
+                                validator: (v) =>
+                                    (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextFormField(
+                                controller: _neighCtrl,
+                                decoration: const InputDecoration(labelText: 'Bairro'),
+                                validator: (v) =>
+                                    (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: TextFormField(
+                                controller: _cityCtrl,
+                                decoration: const InputDecoration(labelText: 'Cidade'),
+                                validator: (v) =>
+                                    (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            SizedBox(
+                              width: 80,
+                              child: TextFormField(
+                                controller: _stateCtrl,
+                                decoration: const InputDecoration(labelText: 'UF'),
+                                validator: (v) =>
+                                    (v == null || v.trim().length != 2) ? 'UF' : null,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            SizedBox(
+                              width: 150,
+                              child: TextFormField(
+                                controller: _zipCtrl,
+                                decoration: const InputDecoration(labelText: 'CEP'),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: TextFormField(
+                                controller: _refCtrl,
+                                decoration:
+                                    const InputDecoration(labelText: 'Complemento / Referência'),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextFormField(
+                                controller: _latCtrl,
+                                decoration: const InputDecoration(labelText: 'Latitude (opcional)'),
+                                keyboardType: const TextInputType.numberWithOptions(
+                                  signed: true,
+                                  decimal: true,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: TextFormField(
+                                controller: _lonCtrl,
+                                decoration:
+                                    const InputDecoration(labelText: 'Longitude (opcional)'),
+                                keyboardType: const TextInputType.numberWithOptions(
+                                  signed: true,
+                                  decimal: true,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 22),
+                        Row(
+                          children: [
+                            FilledButton(
+                              onPressed: _saving ? null : () => _saveForm(),
+                              child: _saving
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Text('Salvar'),
+                            ),
+                            const SizedBox(width: 12),
+                            TextButton(
+                              onPressed: _requestCloseForm,
+                              child: const Text('Cancelar'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

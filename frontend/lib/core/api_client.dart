@@ -27,6 +27,13 @@ class ApiClient {
     _accessToken = token;
   }
 
+  String resolveUrl(String path) {
+    final base = _configuredBase.endsWith('/')
+        ? _configuredBase.substring(0, _configuredBase.length - 1)
+        : _configuredBase;
+    return '$base$path';
+  }
+
   Uri _buildUri(String path, [Map<String, String?>? query]) {
     final cleanQuery = <String, String>{};
     if (query != null) {

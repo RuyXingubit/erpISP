@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'api_client.dart';
+import 'branding_store.dart';
 
 class UserProfile {
   final String id;
@@ -26,13 +27,18 @@ class UserProfile {
 
 class SessionStore extends ChangeNotifier {
   final ApiClient api;
+  final BrandingStore branding;
   UserProfile? _user;
   bool _loading = false;
   bool _checkingSetup = false;
   bool _setupRequired = false;
 
-  SessionStore(this.api, {bool initialSetupRequired = false})
-      : _setupRequired = initialSetupRequired {
+  SessionStore(
+    this.api, {
+    BrandingStore? brandingStore,
+    bool initialSetupRequired = false,
+  })  : branding = brandingStore ?? BrandingStore(api),
+        _setupRequired = initialSetupRequired {
     api.onUnauthorized = logout;
   }
 
@@ -46,22 +52,33 @@ class SessionStore extends ChangeNotifier {
   bool get canManageBilling => _user?.role == 'ADMIN' || _user?.role == 'FINANCEIRO';
   bool get canManageNetwork => _user?.role == 'ADMIN' || _user?.role == 'SUPORTE';
 
-  Future<void> checkSetupStatus() async {
+  Future<void> initialize() async {
     _checkingSetup = true;
     notifyListeners();
     try {
-      final data = await api.get('/api/auth/setup-status') as Map<String, dynamic>;
-      _setupRequired = data['setupRequired'] == true;
-    } catch (_) {
-      // Caso a API ainda esteja iniciando, mantém tela de login/rechecagem acessível
+      await Future.wait([
+        _fetchSetupStatus(),
+        branding.load(),
+      ]);
     } finally {
       _checkingSetup = false;
       notifyListeners();
     }
   }
 
+  Future<void> _fetchSetupStatus() async {
+    try {
+      final data = await api.get('/api/auth/setup-status') as Map<String, dynamic>;
+      _setupRequired = data['setupRequired'] == true;
+    } catch (_) {}
+  }
+
   Future<void> completeInitialSetup({
     required String setupToken,
+    required String providerName,
+    required bool logoOnlyHeader,
+    String? lightLogoBase64,
+    String? darkLogoBase64,
     required String fullName,
     required String email,
     required String password,
@@ -73,6 +90,10 @@ class SessionStore extends ChangeNotifier {
         '/api/auth/setup',
         body: {
           'setupToken': setupToken.trim(),
+          'providerName': providerName.trim(),
+          'logoOnlyHeader': logoOnlyHeader,
+          'lightLogoBase64': lightLogoBase64,
+          'darkLogoBase64': darkLogoBase64,
           'fullName': fullName.trim(),
           'email': email.trim(),
           'password': password,
@@ -80,6 +101,7 @@ class SessionStore extends ChangeNotifier {
       ) as Map<String, dynamic>;
       _applyLoginResponse(data);
       _setupRequired = false;
+      await branding.load();
     } finally {
       _loading = false;
       notifyListeners();
@@ -96,6 +118,7 @@ class SessionStore extends ChangeNotifier {
       ) as Map<String, dynamic>;
       _applyLoginResponse(data);
       _setupRequired = false;
+      await branding.load();
     } finally {
       _loading = false;
       notifyListeners();

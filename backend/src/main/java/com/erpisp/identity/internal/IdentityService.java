@@ -1,6 +1,7 @@
 package com.erpisp.identity.internal;
 
 import com.erpisp.identity.UserRole;
+import com.erpisp.settings.ProviderBrandingApi;
 import com.erpisp.shared.ActorContext;
 import com.erpisp.shared.AuditService;
 import com.erpisp.shared.BusinessException;
@@ -30,6 +31,7 @@ public class IdentityService {
     private final JwtEncoder jwtEncoder;
     private final LoginRateLimiter rateLimiter;
     private final InitialSetupTokenManager setupTokenManager;
+    private final ProviderBrandingApi providerBrandingApi;
     private final ActorContext actorContext;
     private final AuditService auditService;
     private final long jwtExpirationMinutes;
@@ -40,6 +42,7 @@ public class IdentityService {
             JwtEncoder jwtEncoder,
             LoginRateLimiter rateLimiter,
             InitialSetupTokenManager setupTokenManager,
+            ProviderBrandingApi providerBrandingApi,
             ActorContext actorContext,
             AuditService auditService,
             @Value("${erp.security.jwt-expiration-minutes:480}") long jwtExpirationMinutes
@@ -49,6 +52,7 @@ public class IdentityService {
         this.jwtEncoder = jwtEncoder;
         this.rateLimiter = rateLimiter;
         this.setupTokenManager = setupTokenManager;
+        this.providerBrandingApi = providerBrandingApi;
         this.actorContext = actorContext;
         this.auditService = auditService;
         this.jwtExpirationMinutes = jwtExpirationMinutes;
@@ -64,8 +68,14 @@ public class IdentityService {
     }
 
     @Transactional
-    public synchronized LoginResult completeInitialSetup(String setupToken, String fullName,
-                                                         String email, String rawPassword) {
+    public synchronized LoginResult completeInitialSetup(String setupToken,
+                                                         String providerName,
+                                                         boolean logoOnlyHeader,
+                                                         String lightLogoBase64,
+                                                         String darkLogoBase64,
+                                                         String fullName,
+                                                         String email,
+                                                         String rawPassword) {
         String clientIp = actorContext.resolveClientIp();
         rateLimiter.checkAllowed(clientIp);
 
@@ -78,6 +88,8 @@ public class IdentityService {
             rateLimiter.recordFailure(clientIp);
             throw new BadCredentialsException("Token de instalação inválido. Consulte os logs do container backend.");
         }
+
+        providerBrandingApi.initializeFromSetup(providerName, logoOnlyHeader, lightLogoBase64, darkLogoBase64);
 
         AppUser admin = new AppUser(
                 UUID.randomUUID(),
@@ -95,7 +107,7 @@ public class IdentityService {
                 "INITIAL_ADMIN_SETUP",
                 "USER",
                 admin.getId().toString(),
-                Map.of("email", admin.getEmail(), "role", admin.getRole().name())
+                Map.of("email", admin.getEmail(), "providerName", providerName.trim())
         );
 
         return issueTokenForUser(admin);

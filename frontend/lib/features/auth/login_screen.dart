@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/branding_store.dart';
 import '../../core/session_store.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -52,21 +53,14 @@ class _LoginScreenState extends State<LoginScreen> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.router_outlined,
-                            color: Theme.of(context).colorScheme.primary,
-                          ),
-                          const SizedBox(width: 10),
-                          const Text(
-                            'erpISP',
-                            style: TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ],
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: ProviderBrandWidget(
+                          branding: widget.session.branding,
+                          maxLogoHeight: 42,
+                          maxLogoWidth: 240,
+                          fontSize: 22,
+                        ),
                       ),
                       const SizedBox(height: 24),
                       if (_error != null) ...[

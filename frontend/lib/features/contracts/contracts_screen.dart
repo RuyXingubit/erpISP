@@ -1,11 +1,19 @@
 import 'package:flutter/material.dart';
 import '../../core/session_store.dart';
 import '../../core/theme.dart';
+import '../../core/unsaved_changes_controller.dart';
+
+enum _ContractViewMode { list, createContract, credential, reasonAction }
 
 class ContractsScreen extends StatefulWidget {
   final SessionStore session;
+  final UnsavedChangesController guard;
 
-  const ContractsScreen({super.key, required this.session});
+  const ContractsScreen({
+    super.key,
+    required this.session,
+    required this.guard,
+  });
 
   @override
   State<ContractsScreen> createState() => _ContractsScreenState();
@@ -16,10 +24,117 @@ class _ContractsScreenState extends State<ContractsScreen> {
   String? _error;
   List<Map<String, dynamic>> _contracts = const [];
 
+  _ContractViewMode _mode = _ContractViewMode.list;
+  bool _saving = false;
+  String? _formError;
+  String _initialSnapshot = '';
+
+  // Novo Contrato
+  List<Map<String, dynamic>> _customers = const [];
+  List<Map<String, dynamic>> _plans = const [];
+  Map<String, dynamic>? _selectedCustomer;
+  List<Map<String, dynamic>> _addresses = const [];
+  String? _selectedAddressId;
+  String? _selectedPlanId;
+  final _billingDayCtrl = TextEditingController(text: '10');
+  final _blockDaysCtrl = TextEditingController(text: '5');
+  bool _activateNow = true;
+
+  // Acesso (PPPoE / IPoE)
+  Map<String, dynamic>? _targetContract;
+  bool _hasExistingCredential = false;
+  String _authMode = 'PPPOE';
+  final _userCtrl = TextEditingController();
+  final _passCtrl = TextEditingController();
+  final _ipCtrl = TextEditingController();
+  bool _credEnabled = true;
+
+  // Motivo (Bloquear / Desbloquear / Cancelar)
+  String _actionPath = '';
+  String _actionTitle = '';
+  final _reasonFormKey = GlobalKey<FormState>();
+  final _reasonCtrl = TextEditingController();
+
+  List<TextEditingController> get _allControllers => [
+        _billingDayCtrl,
+        _blockDaysCtrl,
+        _userCtrl,
+        _passCtrl,
+        _ipCtrl,
+        _reasonCtrl,
+      ];
+
   @override
   void initState() {
     super.initState();
+    for (final c in _allControllers) {
+      c.addListener(_syncGuard);
+    }
     _load();
+  }
+
+  @override
+  void dispose() {
+    widget.guard.clear();
+    for (final c in _allControllers) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  String _currentSnapshot() {
+    return switch (_mode) {
+      _ContractViewMode.list => '',
+      _ContractViewMode.createContract => [
+          _selectedCustomer?['id']?.toString() ?? '',
+          _selectedAddressId ?? '',
+          _selectedPlanId ?? '',
+          _billingDayCtrl.text.trim(),
+          _blockDaysCtrl.text.trim(),
+          _activateNow.toString(),
+        ].join('|'),
+      _ContractViewMode.credential => [
+          _authMode,
+          _userCtrl.text.trim(),
+          _passCtrl.text,
+          _ipCtrl.text.trim(),
+          _credEnabled.toString(),
+        ].join('|'),
+      _ContractViewMode.reasonAction => _reasonCtrl.text.trim(),
+    };
+  }
+
+  void _syncGuard() {
+    if (!mounted || _mode == _ContractViewMode.list) return;
+    final dirty = _currentSnapshot() != _initialSnapshot;
+    widget.guard.update(
+      isDirty: dirty,
+      onSave: _saveActiveForm,
+      onDiscard: _closeToListDirect,
+    );
+  }
+
+  void _closeToListDirect() {
+    _mode = _ContractViewMode.list;
+    _formError = null;
+    _saving = false;
+    widget.guard.clear();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _requestCloseForm() async {
+    final allowed = await widget.guard.confirmNavigation(context);
+    if (!allowed || !mounted) return;
+    _closeToListDirect();
+  }
+
+  Future<bool> _saveActiveForm() {
+    return switch (_mode) {
+      _ContractViewMode.createContract => _saveNewContract(),
+      _ContractViewMode.credential => _saveCredential(),
+      _ContractViewMode.reasonAction => _saveReasonAction(),
+      _ContractViewMode.list => Future.value(true),
+    };
   }
 
   Future<void> _load() async {
@@ -43,6 +158,179 @@ class _ContractsScreenState extends State<ContractsScreen> {
     }
   }
 
+  Future<void> _openCreateContract() async {
+    final customersRes = await widget.session.api.get('/api/customers') as List;
+    final plansRes = await widget.session.api.get('/api/plans') as List;
+    final customers = customersRes.cast<Map<String, dynamic>>();
+    final plans = plansRes
+        .cast<Map<String, dynamic>>()
+        .where((p) => p['blockProfile'] != true && p['active'] == true)
+        .toList();
+
+    if (!mounted) return;
+    if (customers.isEmpty || plans.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Cadastre ao menos um cliente e um plano antes de criar o contrato.'),
+        ),
+      );
+      return;
+    }
+
+    _customers = customers;
+    _plans = plans;
+    _selectedCustomer = customers.first;
+    _addresses =
+        (_selectedCustomer!['addresses'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    _selectedAddressId = _addresses.isNotEmpty ? _addresses.first['id'].toString() : null;
+    _selectedPlanId = plans.first['id'].toString();
+    _billingDayCtrl.text = '10';
+    _blockDaysCtrl.text = '5';
+    _activateNow = true;
+    _formError = null;
+
+    _mode = _ContractViewMode.createContract;
+    _initialSnapshot = _currentSnapshot();
+    widget.guard.clear();
+    setState(() {});
+  }
+
+  Future<bool> _saveNewContract() async {
+    if (_selectedCustomer == null || _selectedAddressId == null || _selectedPlanId == null) {
+      setState(() => _formError = 'Selecione cliente, endereço e plano.');
+      return false;
+    }
+    setState(() {
+      _saving = true;
+      _formError = null;
+    });
+    try {
+      await widget.session.api.post(
+        '/api/contracts',
+        body: {
+          'customerId': _selectedCustomer!['id'],
+          'installationAddressId': _selectedAddressId,
+          'planId': _selectedPlanId,
+          'billingDay': int.tryParse(_billingDayCtrl.text.trim()) ?? 10,
+          'daysToBlockAfterDue': int.tryParse(_blockDaysCtrl.text.trim()) ?? 5,
+          'activateImmediately': _activateNow,
+        },
+      );
+      _closeToListDirect();
+      await _load();
+      return true;
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _formError = e.toString();
+        });
+      }
+      return false;
+    }
+  }
+
+  Future<void> _openCredentialForm(Map<String, dynamic> contract) async {
+    final contractId = contract['id'].toString();
+    Map<String, dynamic>? existing;
+    try {
+      final res = await widget.session.api.get('/api/network/contracts/$contractId/credential');
+      if (res is Map<String, dynamic>) existing = res;
+    } catch (_) {}
+
+    if (!mounted) return;
+    _targetContract = contract;
+    _hasExistingCredential = existing != null;
+    _authMode = existing?['authMode']?.toString() ?? 'PPPOE';
+    _userCtrl.text = existing?['username']?.toString() ?? '';
+    _passCtrl.clear();
+    _ipCtrl.text = existing?['staticIpv4']?.toString() ?? '';
+    _credEnabled = existing?['enabled'] != false;
+    _formError = null;
+
+    _mode = _ContractViewMode.credential;
+    _initialSnapshot = _currentSnapshot();
+    widget.guard.clear();
+    setState(() {});
+  }
+
+  Future<bool> _saveCredential() async {
+    if (_userCtrl.text.trim().isEmpty) {
+      setState(() => _formError = 'Informe o usuário ou identificador.');
+      return false;
+    }
+    setState(() {
+      _saving = true;
+      _formError = null;
+    });
+    try {
+      await widget.session.api.put(
+        '/api/network/contracts/${_targetContract!['id']}/credential',
+        body: {
+          'authMode': _authMode,
+          'username': _userCtrl.text.trim(),
+          'password': _passCtrl.text,
+          'staticIpv4': _ipCtrl.text.trim(),
+          'enabled': _credEnabled,
+        },
+      );
+      _closeToListDirect();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Acesso salvo.')),
+        );
+      }
+      return true;
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _formError = e.toString();
+        });
+      }
+      return false;
+    }
+  }
+
+  void _openReasonForm(Map<String, dynamic> contract, String actionPath, String title) {
+    _targetContract = contract;
+    _actionPath = actionPath;
+    _actionTitle = '$title — ${contract['customerName']}';
+    _reasonCtrl.clear();
+    _formError = null;
+    _mode = _ContractViewMode.reasonAction;
+    _initialSnapshot = _currentSnapshot();
+    widget.guard.clear();
+    setState(() {});
+  }
+
+  Future<bool> _saveReasonAction() async {
+    if (!(_reasonFormKey.currentState?.validate() ?? false)) {
+      return false;
+    }
+    setState(() {
+      _saving = true;
+      _formError = null;
+    });
+    try {
+      await widget.session.api.post(
+        '/api/contracts/${_targetContract!['id']}/$_actionPath',
+        body: {'reason': _reasonCtrl.text.trim()},
+      );
+      _closeToListDirect();
+      await _load();
+      return true;
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _formError = e.toString();
+        });
+      }
+      return false;
+    }
+  }
+
   String _statusLabel(String status) {
     return switch (status) {
       'ACTIVE' => 'Ativo',
@@ -62,304 +350,17 @@ class _ContractsScreenState extends State<ContractsScreen> {
     };
   }
 
-  Future<void> _showCreateContractDialog() async {
-    final customersRes = await widget.session.api.get('/api/customers') as List;
-    final plansRes = await widget.session.api.get('/api/plans') as List;
-    final customers = customersRes.cast<Map<String, dynamic>>();
-    final plans = plansRes
-        .cast<Map<String, dynamic>>()
-        .where((p) => p['blockProfile'] != true && p['active'] == true)
-        .toList();
-
-    if (!mounted) return;
-    if (customers.isEmpty || plans.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Cadastre ao menos um cliente e um plano antes de criar o contrato.'),
-        ),
-      );
-      return;
-    }
-
-    Map<String, dynamic> selectedCustomer = customers.first;
-    List<Map<String, dynamic>> addresses =
-        (selectedCustomer['addresses'] as List?)?.cast<Map<String, dynamic>>() ?? [];
-    String? selectedAddressId = addresses.isNotEmpty ? addresses.first['id'].toString() : null;
-    String selectedPlanId = plans.first['id'].toString();
-    final billingDayCtrl = TextEditingController(text: '10');
-    final blockDaysCtrl = TextEditingController(text: '5');
-    bool activateNow = true;
-
-    final created = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          title: const Text('Novo Contrato'),
-          content: SizedBox(
-            width: 500,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<String>(
-                  initialValue: selectedCustomer['id'].toString(),
-                  decoration: const InputDecoration(labelText: 'Cliente'),
-                  items: customers
-                      .map(
-                        (c) => DropdownMenuItem(
-                          value: c['id'].toString(),
-                          child: Text('${c['name']} (${c['document']})'),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (val) {
-                    final found = customers.firstWhere((c) => c['id'].toString() == val);
-                    final addrs =
-                        (found['addresses'] as List?)?.cast<Map<String, dynamic>>() ?? [];
-                    setModalState(() {
-                      selectedCustomer = found;
-                      addresses = addrs;
-                      selectedAddressId =
-                          addrs.isNotEmpty ? addrs.first['id'].toString() : null;
-                    });
-                  },
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  key: ValueKey('addr_${selectedCustomer['id']}'),
-                  initialValue: selectedAddressId,
-                  decoration: const InputDecoration(labelText: 'Endereço'),
-                  items: addresses
-                      .map(
-                        (a) => DropdownMenuItem(
-                          value: a['id'].toString(),
-                          child: Text('${a['street']}, ${a['number']} - ${a['neighborhood']}'),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (v) => setModalState(() => selectedAddressId = v),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: selectedPlanId,
-                  decoration: const InputDecoration(labelText: 'Plano'),
-                  items: plans
-                      .map(
-                        (p) => DropdownMenuItem(
-                          value: p['id'].toString(),
-                          child: Text('${p['name']} - R\$ ${p['monthlyPrice']}'),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (v) => setModalState(() => selectedPlanId = v!),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: billingDayCtrl,
-                        decoration: const InputDecoration(labelText: 'Dia de vencimento (1-28)'),
-                        keyboardType: TextInputType.number,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextField(
-                        controller: blockDaysCtrl,
-                        decoration: const InputDecoration(labelText: 'Tolerância em dias'),
-                        keyboardType: TextInputType.number,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Ativar agora'),
-                  value: activateNow,
-                  onChanged: (v) => setModalState(() => activateNow = v),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
-            FilledButton(
-              onPressed: selectedAddressId == null
-                  ? null
-                  : () async {
-                      try {
-                        await widget.session.api.post(
-                          '/api/contracts',
-                          body: {
-                            'customerId': selectedCustomer['id'],
-                            'installationAddressId': selectedAddressId,
-                            'planId': selectedPlanId,
-                            'billingDay': int.tryParse(billingDayCtrl.text.trim()) ?? 10,
-                            'daysToBlockAfterDue': int.tryParse(blockDaysCtrl.text.trim()) ?? 5,
-                            'activateImmediately': activateNow,
-                          },
-                        );
-                        if (ctx.mounted) Navigator.pop(ctx, true);
-                      } catch (e) {
-                        if (ctx.mounted) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(
-                            SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
-                          );
-                        }
-                      }
-                    },
-              child: const Text('Salvar'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (created == true) _load();
-  }
-
-  Future<void> _showCredentialDialog(Map<String, dynamic> contract) async {
-    final contractId = contract['id'].toString();
-    Map<String, dynamic>? existing;
-    try {
-      final res = await widget.session.api.get('/api/network/contracts/$contractId/credential');
-      if (res is Map<String, dynamic>) existing = res;
-    } catch (_) {}
-
-    if (!mounted) return;
-    String authMode = existing?['authMode']?.toString() ?? 'PPPOE';
-    final userCtrl = TextEditingController(text: existing?['username']?.toString() ?? '');
-    final passCtrl = TextEditingController();
-    final ipCtrl = TextEditingController(text: existing?['staticIpv4']?.toString() ?? '');
-    bool enabled = existing?['enabled'] != false;
-
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          title: Text('Acesso — ${contract['customerName']}'),
-          content: SizedBox(
-            width: 440,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<String>(
-                  initialValue: authMode,
-                  decoration: const InputDecoration(labelText: 'Tipo'),
-                  items: const [
-                    DropdownMenuItem(value: 'PPPOE', child: Text('PPPoE')),
-                    DropdownMenuItem(value: 'IPOE', child: Text('IPoE')),
-                  ],
-                  onChanged: (v) => setModalState(() => authMode = v ?? 'PPPOE'),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: userCtrl,
-                  decoration: InputDecoration(
-                    labelText: authMode == 'PPPOE' ? 'Usuário' : 'MAC / Identificador',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: passCtrl,
-                  decoration: InputDecoration(
-                    labelText: authMode == 'PPPOE'
-                        ? (existing != null ? 'Nova senha (vazio mantém a atual)' : 'Senha')
-                        : 'Senha (opcional)',
-                  ),
-                  obscureText: true,
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: ipCtrl,
-                  decoration: const InputDecoration(labelText: 'IP Fixo (opcional)'),
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Ativo'),
-                  value: enabled,
-                  onChanged: (v) => setModalState(() => enabled = v),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
-            FilledButton(
-              onPressed: () async {
-                try {
-                  await widget.session.api.put(
-                    '/api/network/contracts/$contractId/credential',
-                    body: {
-                      'authMode': authMode,
-                      'username': userCtrl.text.trim(),
-                      'password': passCtrl.text,
-                      'staticIpv4': ipCtrl.text.trim(),
-                      'enabled': enabled,
-                    },
-                  );
-                  if (ctx.mounted) Navigator.pop(ctx, true);
-                } catch (e) {
-                  if (ctx.mounted) {
-                    ScaffoldMessenger.of(ctx).showSnackBar(
-                      SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
-                    );
-                  }
-                }
-              },
-              child: const Text('Salvar'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (saved == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Acesso salvo.')),
-      );
-    }
-  }
-
-  Future<void> _promptAction(String contractId, String actionPath, String title) async {
-    final reasonCtrl = TextEditingController();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: reasonCtrl,
-          decoration: const InputDecoration(labelText: 'Motivo'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
-          FilledButton(
-            onPressed: () async {
-              if (reasonCtrl.text.trim().isEmpty) return;
-              try {
-                await widget.session.api.post(
-                  '/api/contracts/$contractId/$actionPath',
-                  body: {'reason': reasonCtrl.text.trim()},
-                );
-                if (ctx.mounted) Navigator.pop(ctx, true);
-              } catch (e) {
-                if (ctx.mounted) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
-                  );
-                }
-              }
-            },
-            child: const Text('Confirmar'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) _load();
-  }
-
   @override
   Widget build(BuildContext context) {
+    return switch (_mode) {
+      _ContractViewMode.createContract => _buildCreateContractForm(),
+      _ContractViewMode.credential => _buildCredentialForm(),
+      _ContractViewMode.reasonAction => _buildReasonForm(),
+      _ContractViewMode.list => _buildListView(),
+    };
+  }
+
+  Widget _buildListView() {
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -374,7 +375,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
                 ),
               ),
               FilledButton.icon(
-                onPressed: _showCreateContractDialog,
+                onPressed: _openCreateContract,
                 icon: const Icon(Icons.add, size: 18),
                 label: const Text('Novo Contrato'),
               ),
@@ -438,7 +439,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
                                           if (widget.session.canManageNetwork &&
                                               status != 'CANCELED')
                                             OutlinedButton.icon(
-                                              onPressed: () => _showCredentialDialog(c),
+                                              onPressed: () => _openCredentialForm(c),
                                               icon: const Icon(Icons.key_outlined, size: 16),
                                               label: const Text('Acesso'),
                                             ),
@@ -453,18 +454,15 @@ class _ContractsScreenState extends State<ContractsScreen> {
                                             ),
                                           if (widget.session.canManageBilling && status == 'ACTIVE')
                                             TextButton(
-                                              onPressed: () => _promptAction(
-                                                c['id'].toString(),
-                                                'block',
-                                                'Bloquear Contrato',
-                                              ),
+                                              onPressed: () =>
+                                                  _openReasonForm(c, 'block', 'Bloquear Contrato'),
                                               child: const Text('Bloquear'),
                                             ),
                                           if (widget.session.canManageBilling &&
                                               status == 'BLOCKED')
                                             FilledButton.tonal(
-                                              onPressed: () => _promptAction(
-                                                c['id'].toString(),
+                                              onPressed: () => _openReasonForm(
+                                                c,
                                                 'unblock',
                                                 'Desbloquear Contrato',
                                               ),
@@ -473,8 +471,8 @@ class _ContractsScreenState extends State<ContractsScreen> {
                                           if (widget.session.canManageBilling &&
                                               status != 'CANCELED')
                                             TextButton(
-                                              onPressed: () => _promptAction(
-                                                c['id'].toString(),
+                                              onPressed: () => _openReasonForm(
+                                                c,
                                                 'cancel',
                                                 'Cancelar Contrato',
                                               ),
@@ -493,6 +491,336 @@ class _ContractsScreenState extends State<ContractsScreen> {
                           ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildCreateContractForm() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    onPressed: _requestCloseForm,
+                    icon: const Icon(Icons.arrow_back),
+                    tooltip: 'Voltar',
+                  ),
+                  const SizedBox(width: 4),
+                  const Text(
+                    'Novo Contrato',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_formError != null) ...[
+                        Text(_formError!, style: const TextStyle(color: Colors.red)),
+                        const SizedBox(height: 12),
+                      ],
+                      DropdownButtonFormField<String>(
+                        initialValue: _selectedCustomer?['id'].toString(),
+                        decoration: const InputDecoration(labelText: 'Cliente'),
+                        items: _customers
+                            .map(
+                              (c) => DropdownMenuItem(
+                                value: c['id'].toString(),
+                                child: Text('${c['name']} (${c['document']})'),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (val) {
+                          final found = _customers.firstWhere((c) => c['id'].toString() == val);
+                          final addrs =
+                              (found['addresses'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+                          setState(() {
+                            _selectedCustomer = found;
+                            _addresses = addrs;
+                            _selectedAddressId =
+                                addrs.isNotEmpty ? addrs.first['id'].toString() : null;
+                          });
+                          _syncGuard();
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        key: ValueKey('addr_${_selectedCustomer?['id']}'),
+                        initialValue: _selectedAddressId,
+                        decoration: const InputDecoration(labelText: 'Endereço'),
+                        items: _addresses
+                            .map(
+                              (a) => DropdownMenuItem(
+                                value: a['id'].toString(),
+                                child:
+                                    Text('${a['street']}, ${a['number']} - ${a['neighborhood']}'),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (v) {
+                          setState(() => _selectedAddressId = v);
+                          _syncGuard();
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        initialValue: _selectedPlanId,
+                        decoration: const InputDecoration(labelText: 'Plano'),
+                        items: _plans
+                            .map(
+                              (p) => DropdownMenuItem(
+                                value: p['id'].toString(),
+                                child: Text('${p['name']} - R\$ ${p['monthlyPrice']}'),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (v) {
+                          setState(() => _selectedPlanId = v);
+                          _syncGuard();
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _billingDayCtrl,
+                              decoration:
+                                  const InputDecoration(labelText: 'Dia de vencimento (1-28)'),
+                              keyboardType: TextInputType.number,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextField(
+                              controller: _blockDaysCtrl,
+                              decoration: const InputDecoration(labelText: 'Tolerância em dias'),
+                              keyboardType: TextInputType.number,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Ativar agora'),
+                        value: _activateNow,
+                        onChanged: (v) {
+                          setState(() => _activateNow = v);
+                          _syncGuard();
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          FilledButton(
+                            onPressed: _saving ? null : () => _saveNewContract(),
+                            child: const Text('Salvar'),
+                          ),
+                          const SizedBox(width: 12),
+                          TextButton(
+                            onPressed: _requestCloseForm,
+                            child: const Text('Cancelar'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCredentialForm() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 500),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    onPressed: _requestCloseForm,
+                    icon: const Icon(Icons.arrow_back),
+                    tooltip: 'Voltar',
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      'Acesso — ${_targetContract?['customerName'] ?? ''}',
+                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_formError != null) ...[
+                        Text(_formError!, style: const TextStyle(color: Colors.red)),
+                        const SizedBox(height: 12),
+                      ],
+                      DropdownButtonFormField<String>(
+                        initialValue: _authMode,
+                        decoration: const InputDecoration(labelText: 'Tipo'),
+                        items: const [
+                          DropdownMenuItem(value: 'PPPOE', child: Text('PPPoE')),
+                          DropdownMenuItem(value: 'IPOE', child: Text('IPoE')),
+                        ],
+                        onChanged: (v) {
+                          setState(() => _authMode = v ?? 'PPPOE');
+                          _syncGuard();
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _userCtrl,
+                        decoration: InputDecoration(
+                          labelText: _authMode == 'PPPOE' ? 'Usuário' : 'MAC / Identificador',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _passCtrl,
+                        decoration: InputDecoration(
+                          labelText: _authMode == 'PPPOE'
+                              ? (_hasExistingCredential
+                                  ? 'Nova senha (vazio mantém a atual)'
+                                  : 'Senha')
+                              : 'Senha (opcional)',
+                        ),
+                        obscureText: true,
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _ipCtrl,
+                        decoration: const InputDecoration(labelText: 'IP Fixo (opcional)'),
+                      ),
+                      const SizedBox(height: 8),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Ativo'),
+                        value: _credEnabled,
+                        onChanged: (v) {
+                          setState(() => _credEnabled = v);
+                          _syncGuard();
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          FilledButton(
+                            onPressed: _saving ? null : () => _saveCredential(),
+                            child: const Text('Salvar'),
+                          ),
+                          const SizedBox(width: 12),
+                          TextButton(
+                            onPressed: _requestCloseForm,
+                            child: const Text('Cancelar'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildReasonForm() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    onPressed: _requestCloseForm,
+                    icon: const Icon(Icons.arrow_back),
+                    tooltip: 'Voltar',
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      _actionTitle,
+                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Form(
+                    key: _reasonFormKey,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (_formError != null) ...[
+                          Text(_formError!, style: const TextStyle(color: Colors.red)),
+                          const SizedBox(height: 12),
+                        ],
+                        TextFormField(
+                          controller: _reasonCtrl,
+                          decoration: const InputDecoration(labelText: 'Motivo'),
+                          validator: (v) =>
+                              (v == null || v.trim().isEmpty) ? 'Informe o motivo' : null,
+                        ),
+                        const SizedBox(height: 20),
+                        Row(
+                          children: [
+                            FilledButton(
+                              onPressed: _saving ? null : () => _saveReasonAction(),
+                              child: const Text('Confirmar'),
+                            ),
+                            const SizedBox(width: 12),
+                            TextButton(
+                              onPressed: _requestCloseForm,
+                              child: const Text('Cancelar'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

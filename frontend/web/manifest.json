@@ -1,11 +1,11 @@
 {
-    "name": "erpISP",
-    "short_name": "erpISP",
+    "name": "Painel do Provedor",
+    "short_name": "Painel",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#F8FAFC",
     "theme_color": "#1D4ED8",
-    "description": "erpISP",
+    "description": "Painel do Provedor",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

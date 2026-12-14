@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/logo_picker_helper.dart';
 import '../../core/session_store.dart';
 
 class InitialSetupScreen extends StatefulWidget {
@@ -13,16 +14,22 @@ class InitialSetupScreen extends StatefulWidget {
 class _InitialSetupScreenState extends State<InitialSetupScreen> {
   final _formKey = GlobalKey<FormState>();
   final _tokenCtrl = TextEditingController();
+  final _providerNameCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
   final _confirmPasswordCtrl = TextEditingController();
+
+  PickedLogoFile? _lightLogo;
+  PickedLogoFile? _darkLogo;
+  bool _logoOnlyHeader = false;
   bool _obscureToken = true;
   String? _error;
 
   @override
   void dispose() {
     _tokenCtrl.dispose();
+    _providerNameCtrl.dispose();
     _nameCtrl.dispose();
     _emailCtrl.dispose();
     _passwordCtrl.dispose();
@@ -36,6 +43,10 @@ class _InitialSetupScreenState extends State<InitialSetupScreen> {
     try {
       await widget.session.completeInitialSetup(
         setupToken: _tokenCtrl.text,
+        providerName: _providerNameCtrl.text,
+        logoOnlyHeader: _logoOnlyHeader,
+        lightLogoBase64: _lightLogo?.base64,
+        darkLogoBase64: _darkLogo?.base64,
         fullName: _nameCtrl.text,
         email: _emailCtrl.text,
         password: _passwordCtrl.text,
@@ -54,7 +65,7 @@ class _InitialSetupScreenState extends State<InitialSetupScreen> {
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
+            constraints: const BoxConstraints(maxWidth: 480),
             child: Card(
               child: Padding(
                 padding: const EdgeInsets.all(28),
@@ -70,7 +81,7 @@ class _InitialSetupScreenState extends State<InitialSetupScreen> {
                       ),
                       const SizedBox(height: 6),
                       const Text(
-                        'Informe o SETUP TOKEN do log do servidor e crie a conta de administrador.',
+                        'Informe o SETUP TOKEN do servidor, os dados do provedor e a conta do administrador.',
                         style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
                       ),
                       const SizedBox(height: 20),
@@ -107,7 +118,66 @@ class _InitialSetupScreenState extends State<InitialSetupScreen> {
                         validator: (v) =>
                             (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
                       ),
-                      const SizedBox(height: 14),
+                      const Divider(height: 28),
+                      const Text(
+                        'Provedor',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _providerNameCtrl,
+                        decoration: const InputDecoration(labelText: 'Nome do Provedor'),
+                        validator: (v) =>
+                            (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () async {
+                                final picked = await pickLogoImage(context);
+                                if (picked != null) setState(() => _lightLogo = picked);
+                              },
+                              icon: const Icon(Icons.light_mode_outlined, size: 16),
+                              label: Text(
+                                _lightLogo != null ? _lightLogo!.name : 'Logo claro (opcional)',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () async {
+                                final picked = await pickLogoImage(context);
+                                if (picked != null) setState(() => _darkLogo = picked);
+                              },
+                              icon: const Icon(Icons.dark_mode_outlined, size: 16),
+                              label: Text(
+                                _darkLogo != null ? _darkLogo!.name : 'Logo escuro (opcional)',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_lightLogo != null || _darkLogo != null)
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Exibir somente o logotipo no cabeçalho',
+                            style: TextStyle(fontSize: 13),
+                          ),
+                          value: _logoOnlyHeader,
+                          onChanged: (v) => setState(() => _logoOnlyHeader = v),
+                        ),
+                      const Divider(height: 28),
+                      const Text(
+                        'Administrador',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 12),
                       TextFormField(
                         controller: _nameCtrl,
                         decoration: const InputDecoration(labelText: 'Nome'),

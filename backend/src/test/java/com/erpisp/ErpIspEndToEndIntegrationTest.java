@@ -63,6 +63,7 @@ class ErpIspEndToEndIntegrationTest {
                         .content("""
                                 {
                                   "setupToken": "wrong-token",
+                                  "providerName": "Invasor Net",
                                   "fullName": "Invasor",
                                   "email": "invasor@teste.com",
                                   "password": "StrongPassword123!"
@@ -70,21 +71,52 @@ class ErpIspEndToEndIntegrationTest {
                                 """))
                 .andExpect(status().isUnauthorized());
 
-        // Concluir Setup Inicial com o token único válido -> já retorna JWT do ADMIN
+        String validTinyPngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+        // Concluir Setup Inicial com marca + logos claro/escuro + token único válido -> já retorna JWT do ADMIN
         MvcResult setupRes = mockMvc.perform(post("/api/auth/setup")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
                                   "setupToken": "test-one-time-install-token-2026",
+                                  "providerName": "Fibra Norte",
+                                  "logoOnlyHeader": false,
+                                  "lightLogoBase64": "%s",
+                                  "darkLogoBase64": "%s",
                                   "fullName": "Administrador Provedor",
                                   "email": "admin@provedor.com.br",
                                   "password": "Admin@StrongPassword2026!"
                                 }
-                                """))
+                                """.formatted(validTinyPngBase64, validTinyPngBase64)))
                 .andExpect(status().isCreated())
                 .andReturn();
         String adminToken = objectMapper.readTree(setupRes.getResponse().getContentAsString())
                 .get("accessToken").asText();
+
+        // Validar leitura pública da marca e download binário dos logotipos claro e escuro
+        MvcResult brandingRes = mockMvc.perform(get("/api/branding"))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode brandingJson = objectMapper.readTree(brandingRes.getResponse().getContentAsString());
+        assertThat(brandingJson.get("providerName").asText()).isEqualTo("Fibra Norte");
+        assertThat(brandingJson.get("hasLightLogo").asBoolean()).isTrue();
+        assertThat(brandingJson.get("hasDarkLogo").asBoolean()).isTrue();
+
+        mockMvc.perform(get("/api/branding/logo/light")).andExpect(status().isOk());
+        mockMvc.perform(get("/api/branding/logo/dark")).andExpect(status().isOk());
+
+        // Validar rejeição de formato não permitido (ex: SVG/HTML disfarçado)
+        mockMvc.perform(put("/api/settings/provider")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "providerName": "Fibra Norte",
+                                  "logoOnlyHeader": false,
+                                  "lightLogoBase64": "PHN2Zz48c2NyaXB0PmFsZXJ0KDEpPC9zY3JpcHQ+PC9zdmc+"
+                                }
+                                """))
+                .andExpect(status().isUnprocessableEntity());
 
         // Garantir que o setup travou permanentemente após criar o primeiro ADMIN
         MvcResult statusAfter = mockMvc.perform(get("/api/auth/setup-status"))
@@ -98,6 +130,7 @@ class ErpIspEndToEndIntegrationTest {
                         .content("""
                                 {
                                   "setupToken": "test-one-time-install-token-2026",
+                                  "providerName": "Outro ISP",
                                   "fullName": "Outro Admin",
                                   "email": "outro@provedor.com.br",
                                   "password": "Admin@StrongPassword2026!"

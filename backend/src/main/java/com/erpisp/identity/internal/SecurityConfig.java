@@ -86,6 +86,7 @@ public class SecurityConfig {
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/branding", "/api/branding/logo/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/setup-status").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/setup").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()

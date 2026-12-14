@@ -26,10 +26,14 @@ public class AuthController {
     }
 
     public record InitialSetupRequest(
-            @NotBlank(message = "Informe o Token de Instalação exibido no log do backend") String setupToken,
+            @NotBlank(message = "Informe o Token de Instalação") String setupToken,
+            @NotBlank(message = "Informe o nome do provedor") @Size(max = 120) String providerName,
+            boolean logoOnlyHeader,
+            String lightLogoBase64,
+            String darkLogoBase64,
             @NotBlank(message = "Informe o nome do administrador") String fullName,
             @NotBlank @Email String email,
-            @NotBlank @Size(min = 10, message = "A senha do administrador deve ter no mínimo 10 caracteres") String password
+            @NotBlank @Size(min = 10, message = "A senha deve ter no mínimo 10 caracteres") String password
     ) {}
 
     public record LoginRequest(
@@ -61,6 +65,10 @@ public class AuthController {
     public IdentityService.LoginResult completeSetup(@Valid @RequestBody InitialSetupRequest request) {
         return identityService.completeInitialSetup(
                 request.setupToken(),
+                request.providerName(),
+                request.logoOnlyHeader(),
+                request.lightLogoBase64(),
+                request.darkLogoBase64(),
                 request.fullName(),
                 request.email(),
                 request.password()
