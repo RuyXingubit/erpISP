@@ -39,6 +39,7 @@ services:
       ERP_MASTER_KEY: ${ERP_MASTER_KEY:?Execute ./scripts/generate-env.sh para gerar o .env antes de subir}
       ERP_JWT_SECRET: ${ERP_JWT_SECRET:?Execute ./scripts/generate-env.sh para gerar o .env antes de subir}
       ERP_SETUP_TOKEN: ${ERP_SETUP_TOKEN:-}
+      JAVA_TOOL_OPTIONS: ${BACKEND_JAVA_OPTS:--Xms128m -Xmx512m -XX:+UseG1GC}
     ports:
       - "127.0.0.1:${BACKEND_HTTP_PORT:-8080}:8080"
     healthcheck:

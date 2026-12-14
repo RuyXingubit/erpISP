@@ -12,4 +12,4 @@ WORKDIR /app
 COPY --from=builder /workspace/target/*.jar /app/app.jar
 USER erp
 EXPOSE 8080
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]
+ENTRYPOINT ["java", "-jar", "/app/app.jar"]
