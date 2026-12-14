@@ -341,18 +341,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (_providerError != null) ...[
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFEF2F2),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: const Color(0xFFFECACA)),
-                        ),
-                        child: Text(
-                          _providerError!,
-                          style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 13),
-                        ),
-                      ),
+                      ErpTheme.errorBanner(_providerError!),
                       const SizedBox(height: 16),
                     ],
                     TextFormField(
@@ -525,7 +514,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     const SizedBox(height: 16),
                     if (_userError != null) ...[
-                      Text(_userError!, style: const TextStyle(color: Colors.red)),
+                      ErpTheme.errorBanner(_userError!),
                       const SizedBox(height: 12),
                     ],
                     TextFormField(
@@ -705,9 +694,14 @@ class _LogoUploadBox extends StatelessWidget {
             if (onRemove != null)
               TextButton(
                 onPressed: onRemove,
-                child: const Text(
+                child: Text(
                   'Remover',
-                  style: TextStyle(color: Color(0xFFDC2626)),
+                  style: TextStyle(
+                    color: ErpTheme.accentForBrightness(
+                      context,
+                      const Color(0xFFDC2626),
+                    ),
+                  ),
                 ),
               ),
           ],

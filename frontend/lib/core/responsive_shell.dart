@@ -9,6 +9,7 @@ import '../features/settings/settings_screen.dart';
 import 'branding_store.dart';
 import 'session_store.dart';
 import 'theme.dart';
+import 'theme_store.dart';
 import 'unsaved_changes_controller.dart';
 
 class ResponsiveShell extends StatefulWidget {
@@ -153,9 +154,11 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
               children: [
                 Container(
                   width: 224,
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    border: Border(right: BorderSide(color: Color(0xFFE2E8F0))),
+                  decoration: BoxDecoration(
+                    color: ErpTheme.sidebarBackground(context),
+                    border: Border(
+                      right: BorderSide(color: ErpTheme.borderColor(context)),
+                    ),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -201,7 +204,9 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
                                 ),
                                 selected: selected,
                                 selectedTileColor:
-                                    Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
+                                    Theme.of(context).colorScheme.primary.withValues(
+                                          alpha: ErpTheme.isDark(context) ? 0.18 : 0.10,
+                                        ),
                                 leading: Icon(item.icon, size: 20),
                                 title: Text(
                                   item.label,
@@ -240,13 +245,21 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
                               ],
                             ),
                             const SizedBox(height: 8),
-                            SizedBox(
-                              width: double.infinity,
-                              child: OutlinedButton.icon(
-                                onPressed: _handleLogout,
-                                icon: const Icon(Icons.logout, size: 16),
-                                label: const Text('Sair'),
-                              ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: _handleLogout,
+                                    icon: const Icon(Icons.logout, size: 16),
+                                    label: const Text('Sair'),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                ThemeModeButton(
+                                  themeStore: widget.session.theme,
+                                  outlined: true,
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -263,6 +276,10 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
         return Scaffold(
           appBar: AppBar(
             centerTitle: true,
+            bottom: PreferredSize(
+              preferredSize: const Size.fromHeight(1),
+              child: Divider(height: 1, color: ErpTheme.borderColor(context)),
+            ),
             title: InkWell(
               onTap: () => _navigateTo(0),
               borderRadius: BorderRadius.circular(8),
@@ -277,6 +294,7 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
               ),
             ),
             actions: [
+              ThemeModeButton(themeStore: widget.session.theme),
               IconButton(
                 tooltip: 'Sair',
                 onPressed: _handleLogout,
@@ -318,9 +336,9 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
                             ),
                             Text(
                               user?.email ?? '',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
-                                color: Color(0xFF64748B),
+                                color: ErpTheme.mutedText(context),
                               ),
                             ),
                           ],

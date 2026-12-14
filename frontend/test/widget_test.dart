@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:erpisp_web/core/api_client.dart';
 import 'package:erpisp_web/core/branding_store.dart';
 import 'package:erpisp_web/core/session_store.dart';
+import 'package:erpisp_web/core/theme_store.dart';
 import 'package:erpisp_web/main.dart';
 
 void main() {
@@ -103,5 +104,43 @@ void main() {
       find.text('Provedor Telecomunicações Muito Longo Ltda'),
     );
     expect((mobileBrandCenter.dx - 180.0).abs(), lessThan(2.0));
+  });
+
+  testWidgets('Alterna entre Sistema, Claro e Escuro com persistência local e troca de cor/logo da marca', (WidgetTester tester) async {
+    final api = ApiClient();
+    final branding = BrandingStore(api, initialName: 'Fibra Sul');
+    final themeStore = ThemeStore(initialMode: ThemeMode.light);
+    final session = SessionStore(
+      api,
+      brandingStore: branding,
+      themeStore: themeStore,
+      initialSetupRequired: false,
+    );
+
+    await tester.pumpWidget(ErpIspApp(session: session));
+
+    // Inicia no tema Claro: fundo claro e texto da marca escuro
+    MaterialApp app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(app.themeMode, ThemeMode.light);
+    Text brandText = tester.widget<Text>(find.text('Fibra Sul'));
+    expect(brandText.style?.color, const Color(0xFF0F172A));
+
+    // Abre o seletor discreto de tema na tela de login e seleciona "Escuro"
+    await tester.tap(find.byTooltip('Tema: Claro'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Escuro'));
+    await tester.pumpAndSettle();
+
+    expect(themeStore.mode, ThemeMode.dark);
+    app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(app.themeMode, ThemeMode.dark);
+
+    // Texto da marca muda automaticamente para branco no tema escuro
+    brandText = tester.widget<Text>(find.text('Fibra Sul'));
+    expect(brandText.style?.color, Colors.white);
+
+    // Nova instância do ThemeStore lê a escolha salva localmente
+    final reloadedStore = ThemeStore();
+    expect(reloadedStore.mode, ThemeMode.dark);
   });
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'api_client.dart';
 import 'branding_store.dart';
+import 'theme_store.dart';
 
 class UserProfile {
   final String id;
@@ -28,6 +29,7 @@ class UserProfile {
 class SessionStore extends ChangeNotifier {
   final ApiClient api;
   final BrandingStore branding;
+  final ThemeStore theme;
   UserProfile? _user;
   bool _loading = false;
   bool _checkingSetup = false;
@@ -36,8 +38,10 @@ class SessionStore extends ChangeNotifier {
   SessionStore(
     this.api, {
     BrandingStore? brandingStore,
+    ThemeStore? themeStore,
     bool initialSetupRequired = false,
   })  : branding = brandingStore ?? BrandingStore(api),
+        theme = themeStore ?? ThemeStore(),
         _setupRequired = initialSetupRequired {
     api.onUnauthorized = logout;
   }

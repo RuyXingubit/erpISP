@@ -426,8 +426,8 @@ class _ContractsScreenState extends State<ContractsScreen> {
                                       const SizedBox(height: 6),
                                       Text(
                                         c['installationAddressSummary']?.toString() ?? '',
-                                        style: const TextStyle(
-                                          color: Color(0xFF64748B),
+                                        style: TextStyle(
+                                          color: ErpTheme.mutedText(context),
                                           fontSize: 13,
                                         ),
                                       ),
@@ -476,9 +476,14 @@ class _ContractsScreenState extends State<ContractsScreen> {
                                                 'cancel',
                                                 'Cancelar Contrato',
                                               ),
-                                              child: const Text(
+                                              child: Text(
                                                 'Cancelar',
-                                                style: TextStyle(color: Color(0xFFDC2626)),
+                                                style: TextStyle(
+                                                  color: ErpTheme.accentForBrightness(
+                                                    context,
+                                                    const Color(0xFFDC2626),
+                                                  ),
+                                                ),
                                               ),
                                             ),
                                         ],
@@ -527,7 +532,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       if (_formError != null) ...[
-                        Text(_formError!, style: const TextStyle(color: Colors.red)),
+                        ErpTheme.errorBanner(_formError!),
                         const SizedBox(height: 12),
                       ],
                       DropdownButtonFormField<String>(
@@ -680,7 +685,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       if (_formError != null) ...[
-                        Text(_formError!, style: const TextStyle(color: Colors.red)),
+                        ErpTheme.errorBanner(_formError!),
                         const SizedBox(height: 12),
                       ],
                       DropdownButtonFormField<String>(
@@ -790,7 +795,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (_formError != null) ...[
-                          Text(_formError!, style: const TextStyle(color: Colors.red)),
+                          ErpTheme.errorBanner(_formError!),
                           const SizedBox(height: 12),
                         ],
                         TextFormField(

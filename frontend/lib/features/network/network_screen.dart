@@ -356,7 +356,10 @@ class _NetworkScreenState extends State<NetworkScreen> {
           final s = _sessions[idx];
           return Card(
             child: ListTile(
-              leading: const Icon(Icons.wifi_tethering, color: Color(0xFF059669)),
+              leading: Icon(
+                Icons.wifi_tethering,
+                color: ErpTheme.accentForBrightness(context, const Color(0xFF059669)),
+              ),
               title: Text(
                 '${s['username']} • ${s['framedIpAddress'] ?? '-'}',
                 style: const TextStyle(fontWeight: FontWeight.bold),
@@ -447,7 +450,10 @@ class _NetworkScreenState extends State<NetworkScreen> {
           child: ListTile(
             leading: Icon(
               accept ? Icons.check_circle : Icons.cancel,
-              color: accept ? const Color(0xFF059669) : const Color(0xFFDC2626),
+              color: ErpTheme.accentForBrightness(
+                context,
+                accept ? const Color(0xFF059669) : const Color(0xFFDC2626),
+              ),
             ),
             title: Text('${p['username']} — ${p['reply']}'),
             subtitle: Text('${p['callingStationId'] ?? '-'} • ${p['authDate']}'),
@@ -487,7 +493,7 @@ class _NetworkScreenState extends State<NetworkScreen> {
                     ),
                     const SizedBox(height: 16),
                     if (_formError != null) ...[
-                      Text(_formError!, style: const TextStyle(color: Colors.red)),
+                      ErpTheme.errorBanner(_formError!),
                       const SizedBox(height: 12),
                     ],
                     TextFormField(
@@ -589,7 +595,7 @@ class _NetworkScreenState extends State<NetworkScreen> {
                   ),
                   const SizedBox(height: 12),
                   if (_formError != null) ...[
-                    Text(_formError!, style: const TextStyle(color: Colors.red)),
+                    ErpTheme.errorBanner(_formError!),
                     const SizedBox(height: 12),
                   ],
                   TextButton.icon(
@@ -653,7 +659,13 @@ class _NetworkScreenState extends State<NetworkScreen> {
                             ),
                           ),
                           IconButton(
-                            icon: const Icon(Icons.delete_outline, color: Colors.red),
+                            icon: Icon(
+                              Icons.delete_outline,
+                              color: ErpTheme.accentForBrightness(
+                                context,
+                                const Color(0xFFDC2626),
+                              ),
+                            ),
                             onPressed: () {
                               setState(() => _editingAttrs.removeAt(idx));
                               _syncGuard();

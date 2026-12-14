@@ -26,3 +26,29 @@ void setBeforeUnloadPrompt(bool enabled) {
     );
   }
 }
+
+String? readLocalStorage(String key) {
+  try {
+    return web.window.localStorage.getItem(key);
+  } catch (_) {
+    return null;
+  }
+}
+
+void writeLocalStorage(String key, String value) {
+  try {
+    web.window.localStorage.setItem(key, value);
+  } catch (_) {}
+}
+
+void syncDocumentColorScheme(String themeModeName) {
+  try {
+    final scheme = switch (themeModeName) {
+      'light' => 'light',
+      'dark' => 'dark',
+      _ => 'light dark',
+    };
+    web.document.documentElement?.setAttribute('data-theme', themeModeName);
+    (web.document.documentElement as web.HTMLElement?)?.style.setProperty('color-scheme', scheme);
+  } catch (_) {}
+}

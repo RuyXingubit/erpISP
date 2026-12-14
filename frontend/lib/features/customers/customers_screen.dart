@@ -355,9 +355,9 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                         ),
                                       Text(
                                         c['document']?.toString() ?? '',
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontSize: 13,
-                                          color: Color(0xFF475569),
+                                          color: ErpTheme.mutedText(context),
                                           fontFamily: 'monospace',
                                         ),
                                       ),
@@ -437,18 +437,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             if (_formError != null) ...[
-                              Container(
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFFEF2F2),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: const Color(0xFFFECACA)),
-                                ),
-                                child: Text(
-                                  _formError!,
-                                  style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 13),
-                                ),
-                              ),
+                              ErpTheme.errorBanner(_formError!),
                               const SizedBox(height: 16),
                             ],
                             Row(

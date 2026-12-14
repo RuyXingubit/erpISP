@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../core/logo_picker_helper.dart';
 import '../../core/session_store.dart';
+import '../../core/theme.dart';
+import '../../core/theme_store.dart';
 
 class InitialSetupScreen extends StatefulWidget {
   final SessionStore session;
@@ -61,45 +63,39 @@ class _InitialSetupScreenState extends State<InitialSetupScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(28),
-                child: Form(
-                  key: _formKey,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Text(
-                        'Configuração Inicial',
-                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        'Informe o SETUP TOKEN do servidor, os dados do provedor e a conta do administrador.',
-                        style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
-                      ),
-                      const SizedBox(height: 20),
-                      if (_error != null) ...[
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFEF2F2),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: const Color(0xFFFECACA)),
+      body: Stack(
+        children: [
+          Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(28),
+                    child: Form(
+                      key: _formKey,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Text(
+                            'Configuração Inicial',
+                            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
                           ),
-                          child: Text(
-                            _error!,
-                            style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 13),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Informe o SETUP TOKEN do servidor, os dados do provedor e a conta do administrador.',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: ErpTheme.mutedText(context),
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 16),
-                      ],
+                          const SizedBox(height: 20),
+                          if (_error != null) ...[
+                            ErpTheme.errorBanner(_error!),
+                            const SizedBox(height: 16),
+                          ],
                       TextFormField(
                         controller: _tokenCtrl,
                         obscureText: _obscureToken,
@@ -237,17 +233,26 @@ class _InitialSetupScreenState extends State<InitialSetupScreen> {
                                       child: CircularProgressIndicator(strokeWidth: 2),
                                     )
                                   : const Text('Concluir'),
-                            ),
-                          );
-                        },
-                      ),
-                    ],
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
                   ),
+                ),
                 ),
               ),
             ),
           ),
-        ),
+          Positioned(
+            top: 12,
+            right: 12,
+            child: SafeArea(
+              child: ThemeModeButton(themeStore: widget.session.theme),
+            ),
+          ),
+        ],
       ),
     );
   }

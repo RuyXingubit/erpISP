@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/session_store.dart';
+import '../../core/theme.dart';
 
 class DashboardScreen extends StatefulWidget {
   final SessionStore session;
@@ -204,6 +205,8 @@ class _MetricCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final accent = ErpTheme.accentForBrightness(context, color);
+    final dark = ErpTheme.isDark(context);
     return SizedBox(
       width: width,
       child: Card(
@@ -220,13 +223,17 @@ class _MetricCard extends StatelessWidget {
                     Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: color.withValues(alpha: 0.12),
+                        color: accent.withValues(alpha: dark ? 0.18 : 0.12),
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: Icon(icon, color: color, size: 20),
+                      child: Icon(icon, color: accent, size: 20),
                     ),
                     const Spacer(),
-                    const Icon(Icons.chevron_right, size: 18, color: Color(0xFF94A3B8)),
+                    Icon(
+                      Icons.chevron_right,
+                      size: 18,
+                      color: ErpTheme.mutedText(context),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 16),
@@ -243,7 +250,7 @@ class _MetricCard extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     subtitle!,
-                    style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
+                    style: TextStyle(color: ErpTheme.mutedText(context), fontSize: 12),
                   ),
                 ],
               ],

@@ -254,9 +254,12 @@ class _PlansScreenState extends State<PlansScreen> {
                                         ),
                                       Text(
                                         'R\$ ${price.replaceAll('.', ',')}/mês',
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontWeight: FontWeight.bold,
-                                          color: Color(0xFF059669),
+                                          color: ErpTheme.accentForBrightness(
+                                            context,
+                                            const Color(0xFF059669),
+                                          ),
                                         ),
                                       ),
                                     ],
@@ -319,7 +322,7 @@ class _PlansScreenState extends State<PlansScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (_formError != null) ...[
-                          Text(_formError!, style: const TextStyle(color: Colors.red)),
+                          ErpTheme.errorBanner(_formError!),
                           const SizedBox(height: 12),
                         ],
                         Row(

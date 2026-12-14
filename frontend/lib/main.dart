@@ -21,12 +21,14 @@ class ErpIspApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: session.branding,
+      listenable: Listenable.merge([session.branding, session.theme]),
       builder: (context, _) {
         return MaterialApp(
           title: session.branding.providerName,
           debugShowCheckedModeBanner: false,
           theme: ErpTheme.light(),
+          darkTheme: ErpTheme.dark(),
+          themeMode: session.theme.mode,
           home: ListenableBuilder(
             listenable: session,
             builder: (context, _) {

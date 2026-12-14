@@ -489,7 +489,7 @@ class _BillingScreenState extends State<BillingScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (_formError != null) ...[
-                          Text(_formError!, style: const TextStyle(color: Colors.red)),
+                          ErpTheme.errorBanner(_formError!),
                           const SizedBox(height: 12),
                         ],
                         TextFormField(
@@ -556,7 +556,7 @@ class _BillingScreenState extends State<BillingScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       if (_formError != null) ...[
-                        Text(_formError!, style: const TextStyle(color: Colors.red)),
+                        ErpTheme.errorBanner(_formError!),
                         const SizedBox(height: 12),
                       ],
                       DropdownButtonFormField<String>(
@@ -651,7 +651,7 @@ class _BillingScreenState extends State<BillingScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (_formError != null) ...[
-                          Text(_formError!, style: const TextStyle(color: Colors.red)),
+                          ErpTheme.errorBanner(_formError!),
                           const SizedBox(height: 12),
                         ],
                         DropdownButtonFormField<String>(

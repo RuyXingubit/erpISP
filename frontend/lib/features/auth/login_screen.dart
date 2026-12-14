@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../core/branding_store.dart';
 import '../../core/session_store.dart';
+import '../../core/theme.dart';
+import '../../core/theme_store.dart';
 
 class LoginScreen extends StatefulWidget {
   final SessionStore session;
@@ -39,44 +41,35 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 380),
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Card(
+      body: Stack(
+        children: [
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 380),
               child: Padding(
-                padding: const EdgeInsets.all(28),
-                child: Form(
-                  key: _formKey,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Center(
-                        child: ProviderBrandWidget(
-                          branding: widget.session.branding,
-                          maxLogoHeight: 44,
-                          maxLogoWidth: 260,
-                          fontSize: 22,
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-                      if (_error != null) ...[
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFEF2F2),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: const Color(0xFFFECACA)),
+                padding: const EdgeInsets.all(24),
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(28),
+                    child: Form(
+                      key: _formKey,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Center(
+                            child: ProviderBrandWidget(
+                              branding: widget.session.branding,
+                              maxLogoHeight: 44,
+                              maxLogoWidth: 260,
+                              fontSize: 22,
+                            ),
                           ),
-                          child: Text(
-                            _error!,
-                            style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 13),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                      ],
+                          const SizedBox(height: 24),
+                          if (_error != null) ...[
+                            ErpTheme.errorBanner(_error!),
+                            const SizedBox(height: 16),
+                          ],
                       TextFormField(
                         controller: _emailCtrl,
                         decoration: const InputDecoration(labelText: 'E-mail'),
@@ -112,13 +105,22 @@ class _LoginScreenState extends State<LoginScreen> {
                           );
                         },
                       ),
-                    ],
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
+          Positioned(
+            top: 12,
+            right: 12,
+            child: SafeArea(
+              child: ThemeModeButton(themeStore: widget.session.theme),
+            ),
+          ),
+        ],
       ),
     );
   }
