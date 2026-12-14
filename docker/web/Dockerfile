@@ -7,8 +7,7 @@ COPY frontend/web ./web
 COPY frontend/analysis_options.yaml ./
 RUN flutter build web --release
 
-FROM nginx:1.27-alpine
-COPY docker/web/nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=flutter-builder /app/build/web /usr/share/nginx/html
-EXPOSE 80
-CMD ["nginx", "-g", "daemon off;"]
+FROM caddy:2-alpine
+COPY docker/web/Caddyfile /etc/caddy/Caddyfile
+COPY --from=flutter-builder /app/build/web /srv
+EXPOSE 80 443 443/udp
