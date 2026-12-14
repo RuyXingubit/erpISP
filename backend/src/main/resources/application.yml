@@ -1,0 +1,51 @@
+spring:
+  application:
+    name: erpisp-backend
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/erp_isp?currentSchema=erp}
+    username: ${SPRING_DATASOURCE_USERNAME:erp_app}
+    password: ${SPRING_DATASOURCE_PASSWORD:change_me_erp_app_pwd}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: erp
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    default-schema: erp
+    schemas:
+      - erp
+      - radius
+    placeholders:
+      radius_db_user: ${RADIUS_DB_USER:radius_srv}
+
+erp:
+  security:
+    master-key: ${ERP_MASTER_KEY:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+    jwt-secret: ${ERP_JWT_SECRET:change_me_jwt_secret_with_at_least_32_random_bytes_here}
+    jwt-expiration-minutes: ${ERP_JWT_EXPIRATION_MINUTES:480}
+    setup-token: ${ERP_SETUP_TOKEN:}
+  network:
+    ipoe-default-secret: ${ERP_IPOE_DEFAULT_SECRET:}
+    disconnect-timeout-ms: ${ERP_RADIUS_DISCONNECT_TIMEOUT_MS:2500}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+server:
+  port: 8080
+  forward-headers-strategy: framework

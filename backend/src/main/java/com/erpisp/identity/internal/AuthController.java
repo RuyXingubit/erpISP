@@ -1,0 +1,112 @@
+package com.erpisp.identity.internal;
+
+import com.erpisp.identity.UserRole;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api")
+public class AuthController {
+
+    private final IdentityService identityService;
+
+    public AuthController(IdentityService identityService) {
+        this.identityService = identityService;
+    }
+
+    public record InitialSetupRequest(
+            @NotBlank(message = "Informe o Token de Instalação exibido no log do backend") String setupToken,
+            @NotBlank(message = "Informe o nome do administrador") String fullName,
+            @NotBlank @Email String email,
+            @NotBlank @Size(min = 10, message = "A senha do administrador deve ter no mínimo 10 caracteres") String password
+    ) {}
+
+    public record LoginRequest(
+            @NotBlank @Email String email,
+            @NotBlank String password
+    ) {}
+
+    public record ChangePasswordRequest(
+            @NotBlank String currentPassword,
+            @NotBlank @Size(min = 8, message = "A nova senha deve ter no mínimo 8 caracteres") String newPassword
+    ) {}
+
+    public record CreateUserRequest(
+            @NotBlank @Email String email,
+            @NotBlank @Size(min = 8, message = "A senha deve ter no mínimo 8 caracteres") String password,
+            @NotBlank String fullName,
+            @NotNull UserRole role
+    ) {}
+
+    public record UpdateUserStatusRequest(boolean active) {}
+
+    @GetMapping("/auth/setup-status")
+    public IdentityService.SetupStatusResponse setupStatus() {
+        return identityService.getSetupStatus();
+    }
+
+    @PostMapping("/auth/setup")
+    @ResponseStatus(HttpStatus.CREATED)
+    public IdentityService.LoginResult completeSetup(@Valid @RequestBody InitialSetupRequest request) {
+        return identityService.completeInitialSetup(
+                request.setupToken(),
+                request.fullName(),
+                request.email(),
+                request.password()
+        );
+    }
+
+    @PostMapping("/auth/login")
+    public IdentityService.LoginResult login(@Valid @RequestBody LoginRequest request) {
+        return identityService.authenticate(request.email(), request.password());
+    }
+
+    @PostMapping("/auth/change-password")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void changePassword(@AuthenticationPrincipal Jwt jwt,
+                               @Valid @RequestBody ChangePasswordRequest request) {
+        identityService.changeOwnPassword(
+                UUID.fromString(jwt.getSubject()),
+                request.currentPassword(),
+                request.newPassword()
+        );
+    }
+
+    @GetMapping("/auth/me")
+    public IdentityService.UserSummary me(@AuthenticationPrincipal Jwt jwt) {
+        return identityService.findById(UUID.fromString(jwt.getSubject()));
+    }
+
+    @GetMapping("/users")
+    @PreAuthorize("hasRole('ADMIN')")
+    public List<IdentityService.UserSummary> listUsers() {
+        return identityService.listAll();
+    }
+
+    @PostMapping("/users")
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("hasRole('ADMIN')")
+    public IdentityService.UserSummary createUser(@Valid @RequestBody CreateUserRequest request) {
+        return identityService.createUser(request.email(), request.password(), request.fullName(), request.role());
+    }
+
+    @PatchMapping("/users/{id}/status")
+    @PreAuthorize("hasRole('ADMIN')")
+    public IdentityService.UserSummary updateStatus(
+            @PathVariable UUID id,
+            @RequestBody UpdateUserStatusRequest request
+    ) {
+        return identityService.updateStatus(id, request.active());
+    }
+}

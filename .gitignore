@@ -1,0 +1,30 @@
+# Environment & Secrets
+.env
+.env.local
+*.pem
+*.key
+
+# Java / Maven (Backend)
+backend/target/
+.mvn/wrapper/maven-wrapper.jar
+*.log
+hs_err_pid*
+
+# Flutter / Dart (Frontend)
+frontend/.dart_tool/
+frontend/.packages
+frontend/build/
+frontend/.flutter-plugins
+frontend/.flutter-plugins-dependencies
+frontend/linux/flutter/ephemeral/
+frontend/windows/flutter/ephemeral/
+frontend/macos/Flutter/ephemeral/
+frontend/ios/Pods/
+frontend/android/.gradle/
+
+# IDEs & OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

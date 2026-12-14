@@ -1,0 +1,246 @@
+import 'package:flutter/material.dart';
+import '../../core/session_store.dart';
+
+class DashboardScreen extends StatefulWidget {
+  final SessionStore session;
+  final void Function(int tabIndex) onNavigate;
+
+  const DashboardScreen({
+    super.key,
+    required this.session,
+    required this.onNavigate,
+  });
+
+  @override
+  State<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+class _DashboardScreenState extends State<DashboardScreen> {
+  bool _loading = true;
+  String? _error;
+  Map<String, dynamic> _billingSummary = const {};
+  int _customersCount = 0;
+  int _activeContracts = 0;
+  int _blockedContracts = 0;
+  int _onlineSessions = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final api = widget.session.api;
+      final results = await Future.wait([
+        api.get('/api/billing/dashboard'),
+        api.get('/api/customers'),
+        api.get('/api/contracts'),
+        api.get('/api/network/sessions'),
+      ]);
+      final contracts = (results[2] as List).cast<Map<String, dynamic>>();
+      if (!mounted) return;
+      setState(() {
+        _billingSummary = results[0] as Map<String, dynamic>;
+        _customersCount = (results[1] as List).length;
+        _activeContracts = contracts.where((c) => c['status'] == 'ACTIVE').length;
+        _blockedContracts = contracts.where((c) => c['status'] == 'BLOCKED').length;
+        _onlineSessions = (results[3] as List).length;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Erro ao carregar resumo: $_error'),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: _load, child: const Text('Tentar novamente')),
+          ],
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Painel Operacional do Provedor',
+                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                    ),
+                    SizedBox(height: 4),
+                    Text(
+                      'Resumo em tempo real da base de clientes, contratos, FreeRADIUS e faturamento.',
+                      style: TextStyle(color: Color(0xFF64748B)),
+                    ),
+                  ],
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: _load,
+                icon: const Icon(Icons.refresh, size: 18),
+                label: const Text('Atualizar'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+          Wrap(
+            spacing: 16,
+            runSpacing: 16,
+            children: [
+              _MetricCard(
+                title: 'Clientes Cadastrados',
+                value: '$_customersCount',
+                subtitle: 'Com endereço e coordenadas',
+                icon: Icons.people_alt_outlined,
+                color: const Color(0xFF1D4ED8),
+                onTap: () => widget.onNavigate(1),
+              ),
+              _MetricCard(
+                title: 'Contratos Ativos',
+                value: '$_activeContracts',
+                subtitle: '$_blockedContracts bloqueado(s) no RADIUS',
+                icon: Icons.assignment_turned_in_outlined,
+                color: const Color(0xFF059669),
+                onTap: () => widget.onNavigate(3),
+              ),
+              _MetricCard(
+                title: 'Sessões Online (radacct)',
+                value: '$_onlineSessions',
+                subtitle: 'PPPoE / IPoE autenticados',
+                icon: Icons.wifi_tethering,
+                color: const Color(0xFF7C3AED),
+                onTap: () => widget.onNavigate(5),
+              ),
+              _MetricCard(
+                title: 'Faturas Vencidas',
+                value: 'R\$ ${_formatMoney(_billingSummary['overdueAmount'])}',
+                subtitle: '${_billingSummary['overdueCount'] ?? 0} título(s) em atraso',
+                icon: Icons.warning_amber_rounded,
+                color: const Color(0xFFDC2626),
+                onTap: () => widget.onNavigate(4),
+              ),
+              _MetricCard(
+                title: 'A Vencer (Pendentes)',
+                value: 'R\$ ${_formatMoney(_billingSummary['pendingAmount'])}',
+                subtitle: '${_billingSummary['pendingCount'] ?? 0} título(s) abertos',
+                icon: Icons.schedule,
+                color: const Color(0xFFD97706),
+                onTap: () => widget.onNavigate(4),
+              ),
+              _MetricCard(
+                title: 'Total Recebido',
+                value: 'R\$ ${_formatMoney(_billingSummary['paidAmount'])}',
+                subtitle: '${_billingSummary['paidCount'] ?? 0} baixa(s) confirmadas',
+                icon: Icons.payments_outlined,
+                color: const Color(0xFF0D9488),
+                onTap: () => widget.onNavigate(4),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _formatMoney(dynamic raw) {
+    if (raw == null) return '0,00';
+    final numVal = num.tryParse(raw.toString()) ?? 0;
+    return numVal.toStringAsFixed(2).replaceAll('.', ',');
+  }
+}
+
+class _MetricCard extends StatelessWidget {
+  final String title;
+  final String value;
+  final String subtitle;
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _MetricCard({
+    required this.title,
+    required this.value,
+    required this.subtitle,
+    required this.icon,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 280,
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(icon, color: color, size: 20),
+                    ),
+                    const Spacer(),
+                    const Icon(Icons.arrow_forward_ios, size: 13, color: Color(0xFF94A3B8)),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  value,
+                  style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  title,
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
