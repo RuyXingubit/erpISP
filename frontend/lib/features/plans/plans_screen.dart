@@ -30,6 +30,7 @@ class _PlansScreenState extends State<PlansScreen> {
   final _downMbpsCtrl = TextEditingController();
   final _upMbpsCtrl = TextEditingController();
   final _priceCtrl = TextEditingController();
+  bool _symmetric = false;
   bool _active = true;
 
   String _initialSnapshot = '';
@@ -63,7 +64,16 @@ class _PlansScreenState extends State<PlansScreen> {
   }
 
   String _snapshot() {
-    return [_active.toString(), ..._controllers.map((c) => c.text.trim())].join('|');
+    final effectiveUp =
+        _symmetric ? _downMbpsCtrl.text.trim() : _upMbpsCtrl.text.trim();
+    return [
+      _active.toString(),
+      _codeCtrl.text.trim(),
+      _nameCtrl.text.trim(),
+      _downMbpsCtrl.text.trim(),
+      effectiveUp,
+      _priceCtrl.text.trim(),
+    ].join('|');
   }
 
   void _syncGuard() {
@@ -76,21 +86,59 @@ class _PlansScreenState extends State<PlansScreen> {
   }
 
   void _openForm({Map<String, dynamic>? existing}) {
+    final downText = existing != null
+        ? ((existing['downloadKbps'] as num) / 1024).round().toString()
+        : '';
+    final upText = existing != null
+        ? ((existing['uploadKbps'] as num) / 1024).round().toString()
+        : '';
+
     _editingPlan = existing;
     _codeCtrl.text = existing?['code']?.toString() ?? '';
     _nameCtrl.text = existing?['name']?.toString() ?? '';
-    _downMbpsCtrl.text = existing != null
-        ? ((existing['downloadKbps'] as num) / 1024).round().toString()
-        : '';
-    _upMbpsCtrl.text = existing != null
-        ? ((existing['uploadKbps'] as num) / 1024).round().toString()
-        : '';
+    _downMbpsCtrl.text = downText;
+    _upMbpsCtrl.text = upText;
+    _symmetric = existing != null && downText.isNotEmpty && downText == upText;
     _priceCtrl.text = existing?['monthlyPrice']?.toString() ?? '';
     _active = existing?['active'] != false;
     _formError = null;
     _initialSnapshot = _snapshot();
     setState(() => _formOpen = true);
     widget.guard.clear();
+  }
+
+  void _toggleSymmetric(bool value) {
+    setState(() {
+      _symmetric = value;
+      if (value &&
+          _downMbpsCtrl.text.trim().isEmpty &&
+          _upMbpsCtrl.text.trim().isNotEmpty) {
+        _downMbpsCtrl.text = _upMbpsCtrl.text.trim();
+      }
+      _upMbpsCtrl.text = _downMbpsCtrl.text.trim();
+    });
+    _syncGuard();
+  }
+
+  void _showCodeHelp() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Código do plano'),
+        content: const Text(
+          'Identificador único usado na rede para vincular o perfil do plano '
+          '(ex.: FIBRA_300, FIBRA_1000).\n\n'
+          'Não é o ID do banco (gerado automaticamente). Espaços são convertidos '
+          'para maiúsculas com "_". Após criar, só o nome comercial pode ser alterado.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Entendi'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _closeFormDirect() {
@@ -116,10 +164,12 @@ class _PlansScreenState extends State<PlansScreen> {
       _formError = null;
     });
     try {
-      final downKbps =
-          ((int.tryParse(_downMbpsCtrl.text.trim()) ?? 1) * 1024).clamp(128, 100000000);
-      final upKbps =
-          ((int.tryParse(_upMbpsCtrl.text.trim()) ?? 1) * 1024).clamp(128, 100000000);
+      final downMbps = int.tryParse(_downMbpsCtrl.text.trim()) ?? 1;
+      final upMbps = _symmetric
+          ? downMbps
+          : (int.tryParse(_upMbpsCtrl.text.trim()) ?? 1);
+      final downKbps = (downMbps * 1024).clamp(128, 100000000);
+      final upKbps = (upMbps * 1024).clamp(128, 100000000);
       final price = double.tryParse(_priceCtrl.text.trim().replaceAll(',', '.')) ?? 0.0;
 
       if (_editingPlan != null) {
@@ -330,8 +380,24 @@ class _PlansScreenState extends State<PlansScreen> {
                             Expanded(
                               child: TextFormField(
                                 controller: _codeCtrl,
-                                enabled: !isEdit,
-                                decoration: const InputDecoration(labelText: 'Código'),
+                                readOnly: isEdit,
+                                style: isEdit
+                                    ? TextStyle(color: ErpTheme.mutedText(context))
+                                    : null,
+                                decoration: InputDecoration(
+                                  labelText: 'Código',
+                                  hintText: isEdit ? null : 'Ex.: FIBRA_1000',
+                                  fillColor: isEdit
+                                      ? Theme.of(context)
+                                          .disabledColor
+                                          .withValues(alpha: 0.08)
+                                      : null,
+                                  suffixIcon: IconButton(
+                                    icon: const Icon(Icons.help_outline, size: 18),
+                                    tooltip: 'O que é o código?',
+                                    onPressed: _showCodeHelp,
+                                  ),
+                                ),
                                 validator: (v) =>
                                     (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
                               ),
@@ -357,30 +423,56 @@ class _PlansScreenState extends State<PlansScreen> {
                           validator: (v) =>
                               (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
                         ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextFormField(
-                                controller: _downMbpsCtrl,
-                                decoration: const InputDecoration(labelText: 'Download (Mbps)'),
-                                keyboardType: TextInputType.number,
-                                validator: (v) =>
-                                    (int.tryParse(v?.trim() ?? '') ?? 0) <= 0 ? 'Inválido' : null,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextFormField(
-                                controller: _upMbpsCtrl,
-                                decoration: const InputDecoration(labelText: 'Upload (Mbps)'),
-                                keyboardType: TextInputType.number,
-                                validator: (v) =>
-                                    (int.tryParse(v?.trim() ?? '') ?? 0) <= 0 ? 'Inválido' : null,
-                              ),
-                            ),
-                          ],
+                        const SizedBox(height: 8),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          title: const Text('Simétrico'),
+                          value: _symmetric,
+                          onChanged: _toggleSymmetric,
                         ),
+                        const SizedBox(height: 8),
+                        if (_symmetric)
+                          TextFormField(
+                            controller: _downMbpsCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Velocidade (Mbps)',
+                              hintText: 'Ex.: 1000',
+                            ),
+                            keyboardType: TextInputType.number,
+                            validator: (v) =>
+                                (int.tryParse(v?.trim() ?? '') ?? 0) <= 0 ? 'Inválido' : null,
+                          )
+                        else
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextFormField(
+                                  controller: _downMbpsCtrl,
+                                  decoration:
+                                      const InputDecoration(labelText: 'Download (Mbps)'),
+                                  keyboardType: TextInputType.number,
+                                  validator: (v) =>
+                                      (int.tryParse(v?.trim() ?? '') ?? 0) <= 0
+                                          ? 'Inválido'
+                                          : null,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: TextFormField(
+                                  controller: _upMbpsCtrl,
+                                  decoration:
+                                      const InputDecoration(labelText: 'Upload (Mbps)'),
+                                  keyboardType: TextInputType.number,
+                                  validator: (v) =>
+                                      (int.tryParse(v?.trim() ?? '') ?? 0) <= 0
+                                          ? 'Inválido'
+                                          : null,
+                                ),
+                              ),
+                            ],
+                          ),
                         if (isEdit) ...[
                           const SizedBox(height: 8),
                           SwitchListTile(

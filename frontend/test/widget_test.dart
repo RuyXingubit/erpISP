@@ -4,6 +4,8 @@ import 'package:erpisp_web/core/api_client.dart';
 import 'package:erpisp_web/core/branding_store.dart';
 import 'package:erpisp_web/core/session_store.dart';
 import 'package:erpisp_web/core/theme_store.dart';
+import 'package:erpisp_web/core/unsaved_changes_controller.dart';
+import 'package:erpisp_web/features/plans/plans_screen.dart';
 import 'package:erpisp_web/main.dart';
 
 void main() {
@@ -143,4 +145,108 @@ void main() {
     final reloadedStore = ThemeStore();
     expect(reloadedStore.mode, ThemeMode.dark);
   });
+
+  testWidgets('Exibe ajuda no campo Código e preenche download/upload iguais quando Simétrico está ativo', (WidgetTester tester) async {
+    final api = _FakePlansApiClient();
+    final session = SessionStore(api);
+    await session.login('admin@provedor.test', 'SenhaForte123');
+    final guard = UnsavedChangesController();
+    addTearDown(guard.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PlansScreen(session: session, guard: guard),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Abre o formulário de criação
+    await tester.tap(find.text('Novo Plano'));
+    await tester.pumpAndSettle();
+
+    // Toca no botão de interrogação ao lado de Código e valida o diálogo tira-dúvidas
+    await tester.tap(find.byTooltip('O que é o código?'));
+    await tester.pumpAndSettle();
+    expect(find.text('Código do plano'), findsOneWidget);
+    expect(find.textContaining('Não é o ID do banco'), findsOneWidget);
+
+    await tester.tap(find.text('Entendi'));
+    await tester.pumpAndSettle();
+    expect(find.text('Código do plano'), findsNothing);
+
+    // Inicialmente exibe Download e Upload separados
+    expect(find.widgetWithText(TextFormField, 'Download (Mbps)'), findsOneWidget);
+    expect(find.widgetWithText(TextFormField, 'Upload (Mbps)'), findsOneWidget);
+
+    // Ativa Simétrico: passa a exibir um único campo Velocidade (Mbps)
+    await tester.tap(find.text('Simétrico'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextFormField, 'Velocidade (Mbps)'), findsOneWidget);
+    expect(find.widgetWithText(TextFormField, 'Upload (Mbps)'), findsNothing);
+
+    // Preenche 1000 Mbps para plano 1 Giga simétrico e salva
+    await tester.enterText(find.widgetWithText(TextFormField, 'Código'), 'FIBRA_1G');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Valor Mensal (R\$)'), '149.90');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Nome'), 'Fibra 1 Giga');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Velocidade (Mbps)'), '1000');
+
+    await tester.tap(find.text('Salvar'));
+    await tester.pumpAndSettle();
+
+    expect(api.lastCreatedBody, isNotNull);
+    expect(api.lastCreatedBody!['code'], 'FIBRA_1G');
+    expect(api.lastCreatedBody!['downloadKbps'], 1024000);
+    expect(api.lastCreatedBody!['uploadKbps'], 1024000);
+    expect(find.textContaining('1000 Mbps download / 1000 Mbps upload'), findsOneWidget);
+  });
+}
+
+class _FakePlansApiClient extends ApiClient {
+  final List<Map<String, dynamic>> _plans = [];
+  Map<String, dynamic>? lastCreatedBody;
+
+  @override
+  Future<dynamic> get(String path, {Map<String, String?>? query}) async {
+    if (path == '/api/branding') {
+      return {'providerName': 'ISP Teste'};
+    }
+    if (path == '/api/plans') {
+      return List<Map<String, dynamic>>.from(_plans);
+    }
+    return [];
+  }
+
+  @override
+  Future<dynamic> post(String path, {Object? body, Map<String, String?>? query}) async {
+    if (path == '/api/auth/login') {
+      return {
+        'accessToken': 'token-admin',
+        'user': {
+          'id': '1',
+          'email': 'admin@provedor.test',
+          'fullName': 'Admin',
+          'role': 'ADMIN',
+        },
+      };
+    }
+    if (path == '/api/plans') {
+      final map = Map<String, dynamic>.from(body! as Map);
+      lastCreatedBody = map;
+      final created = {
+        'id': 'plan-1',
+        'code': map['code'],
+        'name': map['name'],
+        'downloadKbps': map['downloadKbps'],
+        'uploadKbps': map['uploadKbps'],
+        'monthlyPrice': map['monthlyPrice'],
+        'blockProfile': false,
+        'active': true,
+      };
+      _plans.add(created);
+      return created;
+    }
+    return {};
+  }
 }
