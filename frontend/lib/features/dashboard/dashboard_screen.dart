@@ -72,7 +72,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('Erro ao carregar resumo: $_error'),
+            Text('Erro: $_error'),
             const SizedBox(height: 12),
             FilledButton(onPressed: _load, child: const Text('Tentar novamente')),
           ],
@@ -88,19 +88,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           Row(
             children: [
               const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Painel Operacional do Provedor',
-                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-                    ),
-                    SizedBox(height: 4),
-                    Text(
-                      'Resumo em tempo real da base de clientes, contratos, FreeRADIUS e faturamento.',
-                      style: TextStyle(color: Color(0xFF64748B)),
-                    ),
-                  ],
+                child: Text(
+                  'Início',
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
                 ),
               ),
               OutlinedButton.icon(
@@ -110,55 +100,53 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
           Wrap(
             spacing: 16,
             runSpacing: 16,
             children: [
               _MetricCard(
-                title: 'Clientes Cadastrados',
+                title: 'Clientes',
                 value: '$_customersCount',
-                subtitle: 'Com endereço e coordenadas',
-                icon: Icons.people_alt_outlined,
+                icon: Icons.people_outline,
                 color: const Color(0xFF1D4ED8),
                 onTap: () => widget.onNavigate(1),
               ),
               _MetricCard(
                 title: 'Contratos Ativos',
                 value: '$_activeContracts',
-                subtitle: '$_blockedContracts bloqueado(s) no RADIUS',
-                icon: Icons.assignment_turned_in_outlined,
+                subtitle: _blockedContracts > 0 ? '$_blockedContracts bloqueado(s)' : null,
+                icon: Icons.description_outlined,
                 color: const Color(0xFF059669),
                 onTap: () => widget.onNavigate(3),
               ),
               _MetricCard(
-                title: 'Sessões Online (radacct)',
+                title: 'Conectados',
                 value: '$_onlineSessions',
-                subtitle: 'PPPoE / IPoE autenticados',
                 icon: Icons.wifi_tethering,
                 color: const Color(0xFF7C3AED),
                 onTap: () => widget.onNavigate(5),
               ),
               _MetricCard(
-                title: 'Faturas Vencidas',
+                title: 'Vencidas',
                 value: 'R\$ ${_formatMoney(_billingSummary['overdueAmount'])}',
-                subtitle: '${_billingSummary['overdueCount'] ?? 0} título(s) em atraso',
+                subtitle: '${_billingSummary['overdueCount'] ?? 0} fatura(s)',
                 icon: Icons.warning_amber_rounded,
                 color: const Color(0xFFDC2626),
                 onTap: () => widget.onNavigate(4),
               ),
               _MetricCard(
-                title: 'A Vencer (Pendentes)',
+                title: 'A Vencer',
                 value: 'R\$ ${_formatMoney(_billingSummary['pendingAmount'])}',
-                subtitle: '${_billingSummary['pendingCount'] ?? 0} título(s) abertos',
+                subtitle: '${_billingSummary['pendingCount'] ?? 0} fatura(s)',
                 icon: Icons.schedule,
                 color: const Color(0xFFD97706),
                 onTap: () => widget.onNavigate(4),
               ),
               _MetricCard(
-                title: 'Total Recebido',
+                title: 'Recebido',
                 value: 'R\$ ${_formatMoney(_billingSummary['paidAmount'])}',
-                subtitle: '${_billingSummary['paidCount'] ?? 0} baixa(s) confirmadas',
+                subtitle: '${_billingSummary['paidCount'] ?? 0} fatura(s)',
                 icon: Icons.payments_outlined,
                 color: const Color(0xFF0D9488),
                 onTap: () => widget.onNavigate(4),
@@ -180,7 +168,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 class _MetricCard extends StatelessWidget {
   final String title;
   final String value;
-  final String subtitle;
+  final String? subtitle;
   final IconData icon;
   final Color color;
   final VoidCallback onTap;
@@ -188,7 +176,7 @@ class _MetricCard extends StatelessWidget {
   const _MetricCard({
     required this.title,
     required this.value,
-    required this.subtitle,
+    this.subtitle,
     required this.icon,
     required this.color,
     required this.onTap,
@@ -197,7 +185,7 @@ class _MetricCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 280,
+      width: 260,
       child: Card(
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -218,7 +206,7 @@ class _MetricCard extends StatelessWidget {
                       child: Icon(icon, color: color, size: 20),
                     ),
                     const Spacer(),
-                    const Icon(Icons.arrow_forward_ios, size: 13, color: Color(0xFF94A3B8)),
+                    const Icon(Icons.chevron_right, size: 18, color: Color(0xFF94A3B8)),
                   ],
                 ),
                 const SizedBox(height: 16),
@@ -231,11 +219,13 @@ class _MetricCard extends StatelessWidget {
                   title,
                   style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
-                ),
+                if (subtitle != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle!,
+                    style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
+                  ),
+                ],
               ],
             ),
           ),

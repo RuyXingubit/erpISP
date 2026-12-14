@@ -17,6 +17,14 @@ class _BillingScreenState extends State<BillingScreen> {
   String? _statusFilter;
   List<Map<String, dynamic>> _invoices = const [];
 
+  static const _filters = [
+    (code: null, label: 'Todas'),
+    (code: 'PENDING', label: 'Abertas'),
+    (code: 'OVERDUE', label: 'Vencidas'),
+    (code: 'PAID', label: 'Pagas'),
+    (code: 'CANCELED', label: 'Canceladas'),
+  ];
+
   @override
   void initState() {
     super.initState();
@@ -47,6 +55,16 @@ class _BillingScreenState extends State<BillingScreen> {
     }
   }
 
+  String _statusLabel(String status) {
+    return switch (status) {
+      'PAID' => 'Paga',
+      'OVERDUE' => 'Vencida',
+      'PENDING' => 'Aberta',
+      'CANCELED' => 'Cancelada',
+      _ => status,
+    };
+  }
+
   Color _invoiceColor(String status) {
     return switch (status) {
       'PAID' => const Color(0xFF059669),
@@ -61,38 +79,24 @@ class _BillingScreenState extends State<BillingScreen> {
     final ym = '${now.year}-${now.month.toString().padLeft(2, '0')}';
     final monthCtrl = TextEditingController(text: ym);
 
-    final ok = await showDialog<bool>(
+    final summary = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Gerar Lote Mensal de Faturas'),
+        title: const Text('Gerar Mensalidades'),
         content: TextField(
           controller: monthCtrl,
-          decoration: const InputDecoration(
-            labelText: 'Competência (YYYY-MM)',
-            helperText: 'Operação idempotente: contratos já faturados no mês são ignorados.',
-          ),
+          decoration: const InputDecoration(labelText: 'Competência (AAAA-MM)'),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
           FilledButton(
             onPressed: () async {
               try {
-                final summary = await widget.session.api.post(
+                final res = await widget.session.api.post(
                   '/api/billing/generate-monthly',
                   body: {'referenceMonth': monthCtrl.text.trim()},
                 ) as Map<String, dynamic>;
-                if (ctx.mounted) {
-                  Navigator.pop(ctx, true);
-                }
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        'Lote ${summary['referenceMonth']}: ${summary['generatedCount']} gerada(s), ${summary['skippedCount']} já existente(s).',
-                      ),
-                    ),
-                  );
-                }
+                if (ctx.mounted) Navigator.pop(ctx, res);
               } catch (e) {
                 if (ctx.mounted) {
                   ScaffoldMessenger.of(ctx).showSnackBar(
@@ -101,12 +105,23 @@ class _BillingScreenState extends State<BillingScreen> {
                 }
               }
             },
-            child: const Text('Gerar Mensalidades'),
+            child: const Text('Gerar'),
           ),
         ],
       ),
     );
-    if (ok == true) _load();
+    if (summary != null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '${summary['generatedCount']} fatura(s) gerada(s), ${summary['skippedCount']} ignorada(s).',
+            ),
+          ),
+        );
+      }
+      _load();
+    }
   }
 
   Future<void> _showSingleInvoiceDialog() async {
@@ -118,7 +133,7 @@ class _BillingScreenState extends State<BillingScreen> {
     if (!mounted) return;
     if (contracts.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Nenhum contrato ativo/bloqueado disponível.')),
+        const SnackBar(content: Text('Nenhum contrato disponível.')),
       );
       return;
     }
@@ -135,9 +150,9 @@ class _BillingScreenState extends State<BillingScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
-          title: const Text('Emitir Fatura Avulsa'),
+          title: const Text('Nova Fatura'),
           content: SizedBox(
-            width: 460,
+            width: 440,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -163,7 +178,7 @@ class _BillingScreenState extends State<BillingScreen> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: dueCtrl,
-                  decoration: const InputDecoration(labelText: 'Data de Vencimento (YYYY-MM-DD)'),
+                  decoration: const InputDecoration(labelText: 'Vencimento (AAAA-MM-DD)'),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -195,7 +210,7 @@ class _BillingScreenState extends State<BillingScreen> {
                   }
                 }
               },
-              child: const Text('Emitir Fatura'),
+              child: const Text('Salvar'),
             ),
           ],
         ),
@@ -212,28 +227,26 @@ class _BillingScreenState extends State<BillingScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
-          title: Text('Registrar Baixa — ${inv['customerName']}'),
+          title: Text('Baixar Fatura — ${inv['customerName']}'),
           content: SizedBox(
-            width: 420,
+            width: 400,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 DropdownButtonFormField<String>(
                   initialValue: method,
-                  decoration: const InputDecoration(labelText: 'Meio de Recebimento'),
+                  decoration: const InputDecoration(labelText: 'Forma de Pagamento'),
                   items: const [
                     DropdownMenuItem(value: 'PIX', child: Text('Pix')),
                     DropdownMenuItem(value: 'BOLETO', child: Text('Boleto')),
-                    DropdownMenuItem(value: 'MANUAL', child: Text('Dinheiro / Caixa Local')),
+                    DropdownMenuItem(value: 'MANUAL', child: Text('Manual')),
                   ],
                   onChanged: (v) => setModalState(() => method = v ?? 'PIX'),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: noteCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Comprovante / Observação (obrigatório p/ auditoria)',
-                  ),
+                  decoration: const InputDecoration(labelText: 'Observação / Comprovante'),
                 ),
               ],
             ),
@@ -260,7 +273,7 @@ class _BillingScreenState extends State<BillingScreen> {
                   }
                 }
               },
-              child: const Text('Confirmar Baixa e Liberar Acesso'),
+              child: const Text('Confirmar'),
             ),
           ],
         ),
@@ -277,7 +290,7 @@ class _BillingScreenState extends State<BillingScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Régua executada: ${res['newlyMarkedOverdue']} fatura(s) vencida(s), ${res['contractsBlocked']} contrato(s) movido(s) p/ grupo BLOQUEADO.',
+            '${res['newlyMarkedOverdue']} fatura(s) vencida(s), ${res['contractsBlocked']} contrato(s) bloqueado(s).',
           ),
         ),
       );
@@ -303,38 +316,27 @@ class _BillingScreenState extends State<BillingScreen> {
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Faturamento & Régua de Inadimplência',
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-                  ),
-                  Text(
-                    'Baixas liberam automaticamente o plano no FreeRADIUS; atrasos movem para o grupo BLOQUEADO.',
-                    style: TextStyle(color: Color(0xFF64748B)),
-                  ),
-                ],
+              const Text(
+                'Financeiro',
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
               ),
               if (widget.session.canManageBilling)
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    OutlinedButton.icon(
+                    OutlinedButton(
                       onPressed: _runOverdueCheck,
-                      icon: const Icon(Icons.gavel_outlined, size: 18),
-                      label: const Text('Executar Régua de Bloqueio'),
+                      child: const Text('Verificar Atrasos'),
                     ),
-                    OutlinedButton.icon(
+                    OutlinedButton(
                       onPressed: _showSingleInvoiceDialog,
-                      icon: const Icon(Icons.receipt_long_outlined, size: 18),
-                      label: const Text('Fatura Avulsa'),
+                      child: const Text('Nova Fatura'),
                     ),
                     FilledButton.icon(
                       onPressed: _showMonthlyBatchDialog,
-                      icon: const Icon(Icons.calendar_month_outlined, size: 18),
-                      label: const Text('Gerar Lote Mensal'),
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Gerar Mensalidades'),
                     ),
                   ],
                 ),
@@ -344,20 +346,12 @@ class _BillingScreenState extends State<BillingScreen> {
           Wrap(
             spacing: 8,
             children: [
-              ChoiceChip(
-                label: const Text('Todas'),
-                selected: _statusFilter == null,
-                onSelected: (_) {
-                  setState(() => _statusFilter = null);
-                  _load();
-                },
-              ),
-              for (final st in ['PENDING', 'OVERDUE', 'PAID', 'CANCELED'])
+              for (final f in _filters)
                 ChoiceChip(
-                  label: Text(st),
-                  selected: _statusFilter == st,
+                  label: Text(f.label),
+                  selected: _statusFilter == f.code,
                   onSelected: (_) {
-                    setState(() => _statusFilter = st);
+                    setState(() => _statusFilter = f.code);
                     _load();
                   },
                 ),
@@ -370,72 +364,52 @@ class _BillingScreenState extends State<BillingScreen> {
                 : _error != null
                     ? Center(child: Text('Erro: $_error'))
                     : _invoices.isEmpty
-                        ? const Center(child: Text('Nenhuma fatura encontrada para este filtro.'))
+                        ? const Center(child: Text('Nenhuma fatura encontrada.'))
                         : ListView.separated(
                             itemCount: _invoices.length,
-                            separatorBuilder: (_, _) => const SizedBox(height: 10),
+                            separatorBuilder: (_, _) => const SizedBox(height: 8),
                             itemBuilder: (context, index) {
                               final inv = _invoices[index];
                               final status = inv['status']?.toString() ?? 'PENDING';
                               return Card(
-                                child: Padding(
-                                  padding: const EdgeInsets.all(16),
-                                  child: Row(
+                                child: ListTile(
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 6,
+                                  ),
+                                  title: Row(
                                     children: [
+                                      ErpTheme.statusChip(
+                                        _statusLabel(status),
+                                        _invoiceColor(status),
+                                      ),
+                                      const SizedBox(width: 10),
                                       Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Row(
-                                              children: [
-                                                ErpTheme.statusChip(status, _invoiceColor(status)),
-                                                const SizedBox(width: 10),
-                                                Text(
-                                                  inv['customerName']?.toString() ?? '',
-                                                  style: const TextStyle(
-                                                    fontWeight: FontWeight.bold,
-                                                    fontSize: 15,
-                                                  ),
-                                                ),
-                                                const SizedBox(width: 8),
-                                                Text(
-                                                  '(${inv['planName']})',
-                                                  style: const TextStyle(color: Color(0xFF64748B)),
-                                                ),
-                                              ],
-                                            ),
-                                            const SizedBox(height: 6),
-                                            Text(
-                                              'Vencimento: ${inv['dueDate']}${inv['manualSettlementNote'] != null ? ' • Obs: ${inv['manualSettlementNote']}' : ''}',
-                                              style: const TextStyle(
-                                                fontSize: 13,
-                                                color: Color(0xFF475569),
-                                              ),
-                                            ),
-                                          ],
+                                        child: Text(
+                                          '${inv['customerName']} • ${inv['planName']}',
+                                          style: const TextStyle(fontWeight: FontWeight.bold),
                                         ),
                                       ),
-                                      Column(
-                                        crossAxisAlignment: CrossAxisAlignment.end,
-                                        children: [
-                                          Text(
-                                            'R\$ ${inv['amount']}',
-                                            style: const TextStyle(
-                                              fontSize: 16,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                          if (widget.session.canManageBilling &&
-                                              (status == 'PENDING' || status == 'OVERDUE'))
-                                            TextButton.icon(
-                                              onPressed: () => _showSettleDialog(inv),
-                                              icon: const Icon(Icons.check_circle_outline, size: 16),
-                                              label: const Text('Dar Baixa'),
-                                            ),
-                                        ],
+                                      Text(
+                                        'R\$ ${inv['amount']}',
+                                        style: const TextStyle(fontWeight: FontWeight.bold),
                                       ),
                                     ],
                                   ),
+                                  subtitle: Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: Text(
+                                      'Vencimento: ${inv['dueDate']}'
+                                      '${inv['manualSettlementNote'] != null ? ' • ${inv['manualSettlementNote']}' : ''}',
+                                    ),
+                                  ),
+                                  trailing: (widget.session.canManageBilling &&
+                                          (status == 'PENDING' || status == 'OVERDUE'))
+                                      ? TextButton(
+                                          onPressed: () => _showSettleDialog(inv),
+                                          child: const Text('Dar Baixa'),
+                                        )
+                                      : null,
                                 ),
                               );
                             },

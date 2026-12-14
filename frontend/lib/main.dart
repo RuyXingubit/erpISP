@@ -21,7 +21,7 @@ class ErpIspApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'erpISP — Gestão para Provedores',
+      title: 'erpISP',
       debugShowCheckedModeBanner: false,
       theme: ErpTheme.light(),
       home: ListenableBuilder(

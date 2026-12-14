@@ -1,5 +1,5 @@
 @org.springframework.modulith.ApplicationModule(
-        displayName = "Customers & Installation Coordinates",
+        displayName = "Customers",
         allowedDependencies = {"shared"}
 )
 package com.erpisp.customers;

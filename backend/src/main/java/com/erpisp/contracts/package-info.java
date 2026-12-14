@@ -1,5 +1,5 @@
 @org.springframework.modulith.ApplicationModule(
-        displayName = "Catalog Plans & Subscriber Contracts",
+        displayName = "Contracts",
         allowedDependencies = {"shared", "customers"}
 )
 package com.erpisp.contracts;

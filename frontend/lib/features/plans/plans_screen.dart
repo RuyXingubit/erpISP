@@ -31,7 +31,11 @@ class _PlansScreenState extends State<PlansScreen> {
       final res = await widget.session.api.get('/api/plans') as List;
       if (!mounted) return;
       setState(() {
-        _plans = res.cast<Map<String, dynamic>>();
+        // Exibe apenas planos comerciais (o perfil técnico de bloqueio fica em Rede)
+        _plans = res
+            .cast<Map<String, dynamic>>()
+            .where((p) => p['blockProfile'] != true)
+            .toList();
         _loading = false;
       });
     } catch (e) {
@@ -45,218 +49,98 @@ class _PlansScreenState extends State<PlansScreen> {
 
   Future<void> _showPlanDialog({Map<String, dynamic>? existing}) async {
     final isEdit = existing != null;
-    final isBlockProfile = existing?['blockProfile'] == true;
     final codeCtrl = TextEditingController(text: existing?['code']?.toString() ?? '');
     final nameCtrl = TextEditingController(text: existing?['name']?.toString() ?? '');
     final downMbpsCtrl = TextEditingController(
       text: existing != null
           ? ((existing['downloadKbps'] as num) / 1024).round().toString()
-          : '500',
+          : '',
     );
     final upMbpsCtrl = TextEditingController(
       text: existing != null
           ? ((existing['uploadKbps'] as num) / 1024).round().toString()
-          : '250',
+          : '',
     );
     final priceCtrl = TextEditingController(
-      text: existing?['monthlyPrice']?.toString() ?? '99.90',
+      text: existing?['monthlyPrice']?.toString() ?? '',
     );
-
-    final attrs = <Map<String, String>>[];
-    if (existing != null && existing['radiusAttributes'] is List) {
-      for (final raw in (existing['radiusAttributes'] as List)) {
-        final m = raw as Map<String, dynamic>;
-        attrs.add({
-          'attribute': m['attribute']?.toString() ?? '',
-          'op': m['op']?.toString() ?? ':=',
-          'value': m['value']?.toString() ?? '',
-        });
-      }
-    } else {
-      attrs.add({'attribute': 'Mikrotik-Rate-Limit', 'op': ':=', 'value': '500M/250M'});
-    }
+    bool active = existing?['active'] != false;
+    final formKey = GlobalKey<FormState>();
 
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
-          title: Text(
-            isBlockProfile
-                ? 'Editar Perfil RADIUS de Bloqueio'
-                : (isEdit ? 'Editar Plano' : 'Novo Plano de Velocidade'),
-          ),
+          title: Text(isEdit ? 'Editar Plano' : 'Novo Plano'),
           content: SizedBox(
-            width: 600,
-            child: SingleChildScrollView(
+            width: 440,
+            child: Form(
+              key: formKey,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
                       Expanded(
-                        child: TextField(
+                        child: TextFormField(
                           controller: codeCtrl,
                           enabled: !isEdit,
-                          decoration: const InputDecoration(
-                            labelText: 'Código Grupo RADIUS (ex: FIBRA_500M)',
-                          ),
+                          decoration: const InputDecoration(labelText: 'Código'),
+                          validator: (v) =>
+                              (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
                         ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: TextField(
+                        child: TextFormField(
                           controller: priceCtrl,
-                          enabled: !isBlockProfile,
-                          decoration: const InputDecoration(labelText: 'Mensalidade (R\$)'),
+                          decoration: const InputDecoration(labelText: 'Valor Mensal (R\$)'),
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          validator: (v) =>
+                              (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 12),
-                  TextField(
+                  TextFormField(
                     controller: nameCtrl,
-                    decoration: const InputDecoration(labelText: 'Nome Comercial'),
+                    decoration: const InputDecoration(labelText: 'Nome'),
+                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
                   ),
                   const SizedBox(height: 12),
                   Row(
                     children: [
                       Expanded(
-                        child: TextField(
+                        child: TextFormField(
                           controller: downMbpsCtrl,
                           decoration: const InputDecoration(labelText: 'Download (Mbps)'),
                           keyboardType: TextInputType.number,
+                          validator: (v) =>
+                              (int.tryParse(v?.trim() ?? '') ?? 0) <= 0 ? 'Inválido' : null,
                         ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: TextField(
+                        child: TextFormField(
                           controller: upMbpsCtrl,
                           decoration: const InputDecoration(labelText: 'Upload (Mbps)'),
                           keyboardType: TextInputType.number,
+                          validator: (v) =>
+                              (int.tryParse(v?.trim() ?? '') ?? 0) <= 0 ? 'Inválido' : null,
                         ),
                       ),
                     ],
                   ),
-                  const Divider(height: 28),
-                  const Text(
-                    'Atributos RADIUS do Grupo (radgroupreply)',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      ActionChip(
-                        label: const Text('Preset MikroTik'),
-                        onPressed: () {
-                          final d = downMbpsCtrl.text.trim();
-                          final u = upMbpsCtrl.text.trim();
-                          setModalState(() {
-                            attrs
-                              ..clear()
-                              ..add({
-                                'attribute': 'Mikrotik-Rate-Limit',
-                                'op': ':=',
-                                'value': '${d}M/${u}M',
-                              });
-                          });
-                        },
-                      ),
-                      ActionChip(
-                        label: const Text('Preset Huawei BNG'),
-                        onPressed: () {
-                          final dBps = (int.tryParse(downMbpsCtrl.text.trim()) ?? 100) * 1048576;
-                          final uBps = (int.tryParse(upMbpsCtrl.text.trim()) ?? 50) * 1048576;
-                          setModalState(() {
-                            attrs
-                              ..clear()
-                              ..add({
-                                'attribute': 'Huawei-Input-Average-Rate',
-                                'op': ':=',
-                                'value': '$uBps',
-                              })
-                              ..add({
-                                'attribute': 'Huawei-Output-Average-Rate',
-                                'op': ':=',
-                                'value': '$dBps',
-                              });
-                          });
-                        },
-                      ),
-                      ActionChip(
-                        label: const Text('Preset Pool Bloqueio'),
-                        onPressed: () {
-                          setModalState(() {
-                            attrs
-                              ..clear()
-                              ..add({
-                                'attribute': 'Framed-Pool',
-                                'op': ':=',
-                                'value': 'pool_bloqueio',
-                              });
-                          });
-                        },
-                      ),
-                      TextButton.icon(
-                        onPressed: () => setModalState(
-                          () => attrs.add({'attribute': '', 'op': ':=', 'value': ''}),
-                        ),
-                        icon: const Icon(Icons.add, size: 16),
-                        label: const Text('Adicionar Atributo'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  ...attrs.asMap().entries.map((entry) {
-                    final idx = entry.key;
-                    final item = entry.value;
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            flex: 3,
-                            child: TextFormField(
-                              key: ValueKey('attr_${idx}_${item['attribute']}'),
-                              initialValue: item['attribute'],
-                              decoration: const InputDecoration(labelText: 'Attribute'),
-                              onChanged: (v) => item['attribute'] = v,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          SizedBox(
-                            width: 72,
-                            child: DropdownButtonFormField<String>(
-                              initialValue: item['op'] ?? ':=',
-                              decoration: const InputDecoration(labelText: 'Op'),
-                              items: const [
-                                DropdownMenuItem(value: ':=', child: Text(':=')),
-                                DropdownMenuItem(value: '=', child: Text('=')),
-                                DropdownMenuItem(value: '+=', child: Text('+=')),
-                              ],
-                              onChanged: (v) => setModalState(() => item['op'] = v ?? ':='),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            flex: 3,
-                            child: TextFormField(
-                              key: ValueKey('val_${idx}_${item['value']}'),
-                              initialValue: item['value'],
-                              decoration: const InputDecoration(labelText: 'Value'),
-                              onChanged: (v) => item['value'] = v,
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.delete_outline, color: Colors.red),
-                            onPressed: () => setModalState(() => attrs.removeAt(idx)),
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
+                  if (isEdit) ...[
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Ativo'),
+                      value: active,
+                      onChanged: (v) => setModalState(() => active = v),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -265,6 +149,7 @@ class _PlansScreenState extends State<PlansScreen> {
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
             FilledButton(
               onPressed: () async {
+                if (!formKey.currentState!.validate()) return;
                 try {
                   final downKbps =
                       ((int.tryParse(downMbpsCtrl.text.trim()) ?? 1) * 1024).clamp(128, 100000000);
@@ -281,8 +166,7 @@ class _PlansScreenState extends State<PlansScreen> {
                         'downloadKbps': downKbps,
                         'uploadKbps': upKbps,
                         'monthlyPrice': price,
-                        'active': true,
-                        'radiusAttributes': attrs,
+                        'active': active,
                       },
                     );
                   } else {
@@ -294,7 +178,6 @@ class _PlansScreenState extends State<PlansScreen> {
                         'downloadKbps': downKbps,
                         'uploadKbps': upKbps,
                         'monthlyPrice': price,
-                        'radiusAttributes': attrs,
                       },
                     );
                   }
@@ -307,7 +190,7 @@ class _PlansScreenState extends State<PlansScreen> {
                   }
                 }
               },
-              child: const Text('Salvar e Sincronizar RADIUS'),
+              child: const Text('Salvar'),
             ),
           ],
         ),
@@ -326,24 +209,15 @@ class _PlansScreenState extends State<PlansScreen> {
           Row(
             children: [
               const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Catálogo de Planos & Perfil de Bloqueio RADIUS',
-                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-                    ),
-                    Text(
-                      'Configure atributos livres para qualquer fabricante de concentrador (MikroTik, Huawei, Cisco, VyOS).',
-                      style: TextStyle(color: Color(0xFF64748B)),
-                    ),
-                  ],
+                child: Text(
+                  'Planos',
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
                 ),
               ),
               if (widget.session.isAdmin)
                 FilledButton.icon(
                   onPressed: () => _showPlanDialog(),
-                  icon: const Icon(Icons.add),
+                  icon: const Icon(Icons.add, size: 18),
                   label: const Text('Novo Plano'),
                 ),
             ],
@@ -354,91 +228,67 @@ class _PlansScreenState extends State<PlansScreen> {
                 ? const Center(child: CircularProgressIndicator())
                 : _error != null
                     ? Center(child: Text('Erro: $_error'))
-                    : ListView.separated(
-                        itemCount: _plans.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 10),
-                        itemBuilder: (context, index) {
-                          final p = _plans[index];
-                          final isBlock = p['blockProfile'] == true;
-                          final attrs =
-                              (p['radiusAttributes'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+                    : _plans.isEmpty
+                        ? const Center(child: Text('Nenhum plano cadastrado.'))
+                        : ListView.separated(
+                            itemCount: _plans.length,
+                            separatorBuilder: (_, _) => const SizedBox(height: 8),
+                            itemBuilder: (context, index) {
+                              final p = _plans[index];
+                              final downMbps = ((p['downloadKbps'] as num) / 1024).round();
+                              final upMbps = ((p['uploadKbps'] as num) / 1024).round();
+                              final price =
+                                  (num.tryParse(p['monthlyPrice'].toString()) ?? 0).toStringAsFixed(2);
+                              final active = p['active'] != false;
 
-                          return Card(
-                            color: isBlock ? const Color(0xFFFFFBEB) : Colors.white,
-                            child: Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            ErpTheme.statusChip(
-                                              p['code']?.toString() ?? '',
-                                              isBlock
-                                                  ? const Color(0xFFD97706)
-                                                  : const Color(0xFF1D4ED8),
-                                            ),
-                                            const SizedBox(width: 10),
-                                            Text(
-                                              p['name']?.toString() ?? '',
-                                              style: const TextStyle(
-                                                fontSize: 16,
-                                                fontWeight: FontWeight.bold,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 8),
-                                        Wrap(
-                                          spacing: 8,
-                                          runSpacing: 6,
-                                          children: attrs
-                                              .map(
-                                                (a) => Chip(
-                                                  visualDensity: VisualDensity.compact,
-                                                  label: Text(
-                                                    '${a['attribute']} ${a['op']} ${a['value']}',
-                                                    style: const TextStyle(
-                                                      fontFamily: 'monospace',
-                                                      fontSize: 12,
-                                                    ),
-                                                  ),
-                                                ),
-                                              )
-                                              .toList(),
-                                        ),
-                                      ],
-                                    ),
+                              return Card(
+                                child: ListTile(
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 6,
                                   ),
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                  title: Row(
                                     children: [
-                                      if (!isBlock)
-                                        Text(
-                                          'R\$ ${(num.tryParse(p['monthlyPrice'].toString()) ?? 0).toStringAsFixed(2)}/mês',
-                                          style: const TextStyle(
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.bold,
-                                            color: Color(0xFF059669),
+                                      Expanded(
+                                        child: Text(
+                                          p['name']?.toString() ?? '',
+                                          style: const TextStyle(fontWeight: FontWeight.bold),
+                                        ),
+                                      ),
+                                      if (!active)
+                                        Padding(
+                                          padding: const EdgeInsets.only(right: 8),
+                                          child: ErpTheme.statusChip(
+                                            'Inativo',
+                                            const Color(0xFF64748B),
                                           ),
                                         ),
-                                      if (widget.session.isAdmin)
-                                        TextButton.icon(
-                                          onPressed: () => _showPlanDialog(existing: p),
-                                          icon: const Icon(Icons.edit_outlined, size: 16),
-                                          label: const Text('Configurar'),
+                                      Text(
+                                        'R\$ ${price.replaceAll('.', ',')}/mês',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          color: Color(0xFF059669),
                                         ),
+                                      ),
                                     ],
                                   ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                      ),
+                                  subtitle: Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: Text(
+                                      '${p['code']} • $downMbps Mbps download / $upMbps Mbps upload',
+                                    ),
+                                  ),
+                                  trailing: widget.session.isAdmin
+                                      ? IconButton(
+                                          tooltip: 'Editar',
+                                          icon: const Icon(Icons.edit_outlined, size: 20),
+                                          onPressed: () => _showPlanDialog(existing: p),
+                                        )
+                                      : null,
+                                ),
+                              );
+                            },
+                          ),
           ),
         ],
       ),

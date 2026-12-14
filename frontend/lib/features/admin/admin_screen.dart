@@ -58,15 +58,15 @@ class _AdminScreenState extends State<AdminScreen> with SingleTickerProviderStat
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
-          title: const Text('Novo Operador do ERP (RBAC)'),
+          title: const Text('Novo Usuário'),
           content: SizedBox(
-            width: 420,
+            width: 400,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextField(
                   controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Nome Completo'),
+                  decoration: const InputDecoration(labelText: 'Nome'),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -76,17 +76,17 @@ class _AdminScreenState extends State<AdminScreen> with SingleTickerProviderStat
                 const SizedBox(height: 12),
                 TextField(
                   controller: passCtrl,
-                  decoration: const InputDecoration(labelText: 'Senha (mínimo 8 caracteres)'),
+                  decoration: const InputDecoration(labelText: 'Senha'),
                   obscureText: true,
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   initialValue: role,
-                  decoration: const InputDecoration(labelText: 'Papel de Permissão'),
+                  decoration: const InputDecoration(labelText: 'Perfil'),
                   items: const [
-                    DropdownMenuItem(value: 'SUPORTE', child: Text('SUPORTE (Atendimento & Rede)')),
-                    DropdownMenuItem(value: 'FINANCEIRO', child: Text('FINANCEIRO (Cobrança & Contratos)')),
-                    DropdownMenuItem(value: 'ADMIN', child: Text('ADMIN (Acesso Completo)')),
+                    DropdownMenuItem(value: 'SUPORTE', child: Text('Suporte')),
+                    DropdownMenuItem(value: 'FINANCEIRO', child: Text('Financeiro')),
+                    DropdownMenuItem(value: 'ADMIN', child: Text('Administrador')),
                   ],
                   onChanged: (v) => setModalState(() => role = v ?? 'SUPORTE'),
                 ),
@@ -116,7 +116,7 @@ class _AdminScreenState extends State<AdminScreen> with SingleTickerProviderStat
                   }
                 }
               },
-              child: const Text('Criar Operador'),
+              child: const Text('Salvar'),
             ),
           ],
         ),
@@ -135,18 +135,9 @@ class _AdminScreenState extends State<AdminScreen> with SingleTickerProviderStat
           Row(
             children: [
               const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Segurança, Operadores & Trilha de Auditoria',
-                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-                    ),
-                    Text(
-                      'Controle de acesso por papel (RBAC) e histórico imutável de ações críticas.',
-                      style: TextStyle(color: Color(0xFF64748B)),
-                    ),
-                  ],
+                child: Text(
+                  'Usuários',
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
                 ),
               ),
               OutlinedButton.icon(
@@ -157,8 +148,8 @@ class _AdminScreenState extends State<AdminScreen> with SingleTickerProviderStat
               const SizedBox(width: 8),
               FilledButton.icon(
                 onPressed: _showCreateUserDialog,
-                icon: const Icon(Icons.person_add_outlined, size: 18),
-                label: const Text('Novo Operador'),
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Novo Usuário'),
               ),
             ],
           ),
@@ -167,8 +158,8 @@ class _AdminScreenState extends State<AdminScreen> with SingleTickerProviderStat
             controller: _tabCtrl,
             isScrollable: true,
             tabs: [
-              Tab(text: 'Operadores (${_users.length})'),
-              Tab(text: 'Audit Logs (${_logs.length})'),
+              Tab(text: 'Usuários (${_users.length})'),
+              const Tab(text: 'Auditoria'),
             ],
           ),
           const SizedBox(height: 16),
@@ -186,12 +177,11 @@ class _AdminScreenState extends State<AdminScreen> with SingleTickerProviderStat
                           final active = u['active'] == true;
                           return Card(
                             child: ListTile(
-                              leading: const Icon(Icons.badge_outlined),
                               title: Text(
                                 '${u['fullName']} (${u['email']})',
                                 style: const TextStyle(fontWeight: FontWeight.bold),
                               ),
-                              subtitle: Text('Papel: ${u['role']}'),
+                              subtitle: Text(u['role']?.toString() ?? ''),
                               trailing: Switch(
                                 value: active,
                                 onChanged: u['id'].toString() == widget.session.user?.id
@@ -221,7 +211,7 @@ class _AdminScreenState extends State<AdminScreen> with SingleTickerProviderStat
                                 const Color(0xFF1D4ED8),
                               ),
                               title: Text(
-                                '${l['entityType']} (${l['entityId']}) — por ${l['actorEmail']} [${l['ipAddress']}]',
+                                '${l['entityType']} (${l['entityId']}) • ${l['actorEmail']}',
                                 style: const TextStyle(fontWeight: FontWeight.w600),
                               ),
                               subtitle: Text(

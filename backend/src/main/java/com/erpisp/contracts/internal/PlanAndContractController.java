@@ -88,6 +88,17 @@ public class PlanAndContractController {
         );
     }
 
+    public record UpdateRadiusAttributesRequest(List<RadiusAttributeSpec> radiusAttributes) {}
+
+    @PutMapping("/plans/{id}/radius-attributes")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ContractService.PlanView updatePlanRadiusAttributes(
+            @PathVariable UUID id,
+            @RequestBody UpdateRadiusAttributesRequest request
+    ) {
+        return contractService.updatePlanRadiusAttributes(id, request.radiusAttributes());
+    }
+
     @GetMapping("/contracts")
     public List<ContractService.ContractView> listContracts(
             @RequestParam(required = false) UUID customerId,

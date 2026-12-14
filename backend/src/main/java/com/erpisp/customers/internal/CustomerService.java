@@ -195,6 +195,33 @@ public class CustomerService implements CustomerLookupApi {
     }
 
     @Transactional
+    public AddressView updateAddress(UUID customerId, UUID addressId, AddressInput input) {
+        validateCoordinates(input.latitude(), input.longitude());
+        CustomerAddress addr = addressRepository.findByIdAndCustomerId(addressId, customerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Endereço não encontrado."));
+        addr.update(
+                input.label(),
+                input.street(),
+                input.number(),
+                input.neighborhood(),
+                input.city(),
+                input.state(),
+                input.zipCode(),
+                input.reference(),
+                input.latitude(),
+                input.longitude()
+        );
+        addressRepository.save(addr);
+        auditService.record(
+                "CUSTOMER_ADDRESS_UPDATE",
+                "CUSTOMER_ADDRESS",
+                addr.getId().toString(),
+                Map.of("customerId", customerId.toString())
+        );
+        return toAddressView(addr);
+    }
+
+    @Transactional
     public AddressView updateCoordinates(UUID customerId, UUID addressId,
                                          BigDecimal latitude, BigDecimal longitude, String reference) {
         validateCoordinates(latitude, longitude);

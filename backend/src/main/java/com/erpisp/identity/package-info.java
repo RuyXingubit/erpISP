@@ -1,5 +1,5 @@
 @org.springframework.modulith.ApplicationModule(
-        displayName = "Identity & Access Management (JWT + RBAC)",
+        displayName = "Identity",
         allowedDependencies = {"shared"}
 )
 package com.erpisp.identity;

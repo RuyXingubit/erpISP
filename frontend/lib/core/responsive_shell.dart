@@ -36,26 +36,26 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
   List<_NavItem> _buildNavItems() {
     final items = <_NavItem>[
       _NavItem(
-        label: 'Visão Geral',
-        icon: Icons.space_dashboard_outlined,
+        label: 'Início',
+        icon: Icons.grid_view_outlined,
         builder: () => DashboardScreen(
           session: widget.session,
           onNavigate: (i) => setState(() => _selectedIndex = i),
         ),
       ),
       _NavItem(
-        label: 'Clientes & GPS',
-        icon: Icons.people_alt_outlined,
+        label: 'Clientes',
+        icon: Icons.people_outline,
         builder: () => CustomersScreen(session: widget.session),
       ),
       _NavItem(
-        label: 'Planos & RADIUS',
+        label: 'Planos',
         icon: Icons.speed_outlined,
         builder: () => PlansScreen(session: widget.session),
       ),
       _NavItem(
         label: 'Contratos',
-        icon: Icons.assignment_outlined,
+        icon: Icons.description_outlined,
         builder: () => ContractsScreen(session: widget.session),
       ),
       _NavItem(
@@ -64,7 +64,7 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
         builder: () => BillingScreen(session: widget.session),
       ),
       _NavItem(
-        label: 'Rede & Sessões',
+        label: 'Rede',
         icon: Icons.router_outlined,
         builder: () => NetworkScreen(session: widget.session),
       ),
@@ -73,8 +73,8 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
     if (widget.session.isAdmin) {
       items.add(
         _NavItem(
-          label: 'Segurança',
-          icon: Icons.admin_panel_settings_outlined,
+          label: 'Usuários',
+          icon: Icons.manage_accounts_outlined,
           builder: () => AdminScreen(session: widget.session),
         ),
       );
@@ -97,7 +97,7 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
             body: Row(
               children: [
                 Container(
-                  width: 240,
+                  width: 220,
                   decoration: const BoxDecoration(
                     color: Colors.white,
                     border: Border(right: BorderSide(color: Color(0xFFE2E8F0))),
@@ -197,10 +197,9 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
           );
         }
 
-        // Layout compacto para Mobile / Telas menores
         return Scaffold(
           appBar: AppBar(
-            title: Text('erpISP — ${items[safeIndex].label}'),
+            title: Text(items[safeIndex].label),
             actions: [
               IconButton(
                 tooltip: 'Sair',
@@ -215,7 +214,7 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
                 children: [
                   UserAccountsDrawerHeader(
                     accountName: Text(user?.fullName ?? ''),
-                    accountEmail: Text('${user?.email ?? ''} (${user?.role ?? ''})'),
+                    accountEmail: Text(user?.email ?? ''),
                   ),
                   for (var i = 0; i < items.length; i++)
                     ListTile(

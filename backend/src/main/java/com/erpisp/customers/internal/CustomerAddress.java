@@ -83,6 +83,23 @@ public class CustomerAddress {
     public BigDecimal getLongitude() { return longitude; }
     public Instant getCreatedAt() { return createdAt; }
 
+    public void update(String label, String street, String number, String neighborhood,
+                       String city, String state, String zipCode, String reference,
+                       BigDecimal latitude, BigDecimal longitude) {
+        if (label != null && !label.isBlank()) {
+            this.label = label.trim();
+        }
+        this.street = street.trim();
+        this.number = number.trim();
+        this.neighborhood = neighborhood.trim();
+        this.city = city.trim();
+        this.state = state.trim().toUpperCase();
+        this.zipCode = zipCode != null ? zipCode.trim() : null;
+        this.reference = reference != null ? reference.trim() : null;
+        this.latitude = latitude;
+        this.longitude = longitude;
+    }
+
     public void updateCoordinates(BigDecimal latitude, BigDecimal longitude, String reference) {
         this.latitude = latitude;
         this.longitude = longitude;

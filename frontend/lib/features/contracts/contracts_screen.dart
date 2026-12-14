@@ -43,6 +43,16 @@ class _ContractsScreenState extends State<ContractsScreen> {
     }
   }
 
+  String _statusLabel(String status) {
+    return switch (status) {
+      'ACTIVE' => 'Ativo',
+      'BLOCKED' => 'Bloqueado',
+      'DRAFT' => 'Rascunho',
+      'CANCELED' => 'Cancelado',
+      _ => status,
+    };
+  }
+
   Color _statusColor(String status) {
     return switch (status) {
       'ACTIVE' => const Color(0xFF059669),
@@ -56,16 +66,16 @@ class _ContractsScreenState extends State<ContractsScreen> {
     final customersRes = await widget.session.api.get('/api/customers') as List;
     final plansRes = await widget.session.api.get('/api/plans') as List;
     final customers = customersRes.cast<Map<String, dynamic>>();
-    final commercialPlans = plansRes
+    final plans = plansRes
         .cast<Map<String, dynamic>>()
         .where((p) => p['blockProfile'] != true && p['active'] == true)
         .toList();
 
     if (!mounted) return;
-    if (customers.isEmpty || commercialPlans.isEmpty) {
+    if (customers.isEmpty || plans.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Cadastre ao menos 1 cliente (com endereço) e 1 plano comercial antes de criar contrato.'),
+          content: Text('Cadastre ao menos um cliente e um plano antes de criar o contrato.'),
         ),
       );
       return;
@@ -75,7 +85,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
     List<Map<String, dynamic>> addresses =
         (selectedCustomer['addresses'] as List?)?.cast<Map<String, dynamic>>() ?? [];
     String? selectedAddressId = addresses.isNotEmpty ? addresses.first['id'].toString() : null;
-    String selectedPlanId = commercialPlans.first['id'].toString();
+    String selectedPlanId = plans.first['id'].toString();
     final billingDayCtrl = TextEditingController(text: '10');
     final blockDaysCtrl = TextEditingController(text: '5');
     bool activateNow = true;
@@ -84,9 +94,9 @@ class _ContractsScreenState extends State<ContractsScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
-          title: const Text('Novo Contrato de Assinante'),
+          title: const Text('Novo Contrato'),
           content: SizedBox(
-            width: 520,
+            width: 500,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -117,7 +127,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
                 DropdownButtonFormField<String>(
                   key: ValueKey('addr_${selectedCustomer['id']}'),
                   initialValue: selectedAddressId,
-                  decoration: const InputDecoration(labelText: 'Endereço de Instalação'),
+                  decoration: const InputDecoration(labelText: 'Endereço'),
                   items: addresses
                       .map(
                         (a) => DropdownMenuItem(
@@ -131,8 +141,8 @@ class _ContractsScreenState extends State<ContractsScreen> {
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   initialValue: selectedPlanId,
-                  decoration: const InputDecoration(labelText: 'Plano Comercial'),
-                  items: commercialPlans
+                  decoration: const InputDecoration(labelText: 'Plano'),
+                  items: plans
                       .map(
                         (p) => DropdownMenuItem(
                           value: p['id'].toString(),
@@ -148,7 +158,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
                     Expanded(
                       child: TextField(
                         controller: billingDayCtrl,
-                        decoration: const InputDecoration(labelText: 'Dia Vencimento (1-28)'),
+                        decoration: const InputDecoration(labelText: 'Dia de vencimento (1-28)'),
                         keyboardType: TextInputType.number,
                       ),
                     ),
@@ -156,16 +166,16 @@ class _ContractsScreenState extends State<ContractsScreen> {
                     Expanded(
                       child: TextField(
                         controller: blockDaysCtrl,
-                        decoration: const InputDecoration(labelText: 'Dias p/ Bloqueio'),
+                        decoration: const InputDecoration(labelText: 'Tolerância em dias'),
                         keyboardType: TextInputType.number,
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 8),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Ativar contrato imediatamente'),
+                  title: const Text('Ativar agora'),
                   value: activateNow,
                   onChanged: (v) => setModalState(() => activateNow = v),
                 ),
@@ -199,7 +209,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
                         }
                       }
                     },
-              child: const Text('Criar Contrato'),
+              child: const Text('Salvar'),
             ),
           ],
         ),
@@ -227,27 +237,18 @@ class _ContractsScreenState extends State<ContractsScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
-          title: Text('Credencial RADIUS — ${contract['customerName']}'),
+          title: Text('Acesso — ${contract['customerName']}'),
           content: SizedBox(
-            width: 480,
+            width: 440,
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (existing?['effectiveRadiusGroup'] != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Text(
-                      'Grupo RADIUS efetivo atual: ${existing!['effectiveRadiusGroup']}',
-                      style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1D4ED8)),
-                    ),
-                  ),
                 DropdownButtonFormField<String>(
                   initialValue: authMode,
-                  decoration: const InputDecoration(labelText: 'Modo de Autenticação na Borda'),
+                  decoration: const InputDecoration(labelText: 'Tipo'),
                   items: const [
-                    DropdownMenuItem(value: 'PPPOE', child: Text('PPPoE (Usuário + Senha)')),
-                    DropdownMenuItem(value: 'IPOE', child: Text('IPoE (MAC Address / Option 82)')),
+                    DropdownMenuItem(value: 'PPPOE', child: Text('PPPoE')),
+                    DropdownMenuItem(value: 'IPOE', child: Text('IPoE')),
                   ],
                   onChanged: (v) => setModalState(() => authMode = v ?? 'PPPOE'),
                 ),
@@ -255,9 +256,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
                 TextField(
                   controller: userCtrl,
                   decoration: InputDecoration(
-                    labelText: authMode == 'PPPOE'
-                        ? 'Login PPPoE (ex: joao.fibra)'
-                        : 'Identificador IPoE (MAC AA:BB:CC:DD:EE:FF ou Circuit-ID)',
+                    labelText: authMode == 'PPPOE' ? 'Usuário' : 'MAC / Identificador',
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -265,24 +264,20 @@ class _ContractsScreenState extends State<ContractsScreen> {
                   controller: passCtrl,
                   decoration: InputDecoration(
                     labelText: authMode == 'PPPOE'
-                        ? (existing != null
-                            ? 'Nova Senha PPPoE (deixe vazio p/ manter atual)'
-                            : 'Senha PPPoE')
-                        : 'Senha fixa DHCP/IPoE do BNG (opcional; vazio = Auth-Type Accept)',
+                        ? (existing != null ? 'Nova senha (vazio mantém a atual)' : 'Senha')
+                        : 'Senha (opcional)',
                   ),
                   obscureText: true,
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: ipCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'IPv4 Fixo Framed-IP-Address (opcional)',
-                  ),
+                  decoration: const InputDecoration(labelText: 'IP Fixo (opcional)'),
                 ),
                 const SizedBox(height: 8),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Credencial habilitada no FreeRADIUS'),
+                  title: const Text('Ativo'),
                   value: enabled,
                   onChanged: (v) => setModalState(() => enabled = v),
                 ),
@@ -290,7 +285,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Fechar')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
             FilledButton(
               onPressed: () async {
                 try {
@@ -313,7 +308,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
                   }
                 }
               },
-              child: const Text('Salvar no FreeRADIUS'),
+              child: const Text('Salvar'),
             ),
           ],
         ),
@@ -321,12 +316,12 @@ class _ContractsScreenState extends State<ContractsScreen> {
     );
     if (saved == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Credencial sincronizada com o FreeRADIUS!')),
+        const SnackBar(content: Text('Acesso salvo.')),
       );
     }
   }
 
-  Future<void> _promptAuditedAction(String contractId, String actionPath, String title) async {
+  Future<void> _promptAction(String contractId, String actionPath, String title) async {
     final reasonCtrl = TextEditingController();
     final confirmed = await showDialog<bool>(
       context: context,
@@ -334,12 +329,10 @@ class _ContractsScreenState extends State<ContractsScreen> {
         title: Text(title),
         content: TextField(
           controller: reasonCtrl,
-          decoration: const InputDecoration(
-            labelText: 'Motivo (obrigatório para trilha de auditoria)',
-          ),
+          decoration: const InputDecoration(labelText: 'Motivo'),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Voltar')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
           FilledButton(
             onPressed: () async {
               if (reasonCtrl.text.trim().isEmpty) return;
@@ -375,23 +368,14 @@ class _ContractsScreenState extends State<ContractsScreen> {
           Row(
             children: [
               const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Contratos & Credenciais de Acesso',
-                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-                    ),
-                    Text(
-                      'Vínculo entre cliente, endereço de instalação, plano e login PPPoE/IPoE.',
-                      style: TextStyle(color: Color(0xFF64748B)),
-                    ),
-                  ],
+                child: Text(
+                  'Contratos',
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
                 ),
               ),
               FilledButton.icon(
                 onPressed: _showCreateContractDialog,
-                icon: const Icon(Icons.note_add_outlined),
+                icon: const Icon(Icons.add, size: 18),
                 label: const Text('Novo Contrato'),
               ),
             ],
@@ -406,7 +390,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
                         ? const Center(child: Text('Nenhum contrato cadastrado.'))
                         : ListView.separated(
                             itemCount: _contracts.length,
-                            separatorBuilder: (_, _) => const SizedBox(height: 10),
+                            separatorBuilder: (_, _) => const SizedBox(height: 8),
                             itemBuilder: (context, index) {
                               final c = _contracts[index];
                               final status = c['status']?.toString() ?? 'DRAFT';
@@ -418,26 +402,29 @@ class _ContractsScreenState extends State<ContractsScreen> {
                                     children: [
                                       Row(
                                         children: [
-                                          ErpTheme.statusChip(status, _statusColor(status)),
+                                          ErpTheme.statusChip(
+                                            _statusLabel(status),
+                                            _statusColor(status),
+                                          ),
                                           const SizedBox(width: 10),
                                           Expanded(
                                             child: Text(
                                               '${c['customerName']} — ${c['planName']}',
                                               style: const TextStyle(
-                                                fontSize: 16,
+                                                fontSize: 15,
                                                 fontWeight: FontWeight.bold,
                                               ),
                                             ),
                                           ),
                                           Text(
-                                            'R\$ ${c['monthlyPrice']} (Venc. dia ${c['billingDay']})',
+                                            'R\$ ${c['monthlyPrice']} • Venc. dia ${c['billingDay']}',
                                             style: const TextStyle(fontWeight: FontWeight.w600),
                                           ),
                                         ],
                                       ),
                                       const SizedBox(height: 6),
                                       Text(
-                                        'Instalação: ${c['installationAddressSummary']} • Bloqueio após ${c['daysToBlockAfterDue']} dia(s) de atraso',
+                                        c['installationAddressSummary']?.toString() ?? '',
                                         style: const TextStyle(
                                           color: Color(0xFF64748B),
                                           fontSize: 13,
@@ -448,11 +435,12 @@ class _ContractsScreenState extends State<ContractsScreen> {
                                         spacing: 8,
                                         runSpacing: 8,
                                         children: [
-                                          if (widget.session.canManageNetwork)
+                                          if (widget.session.canManageNetwork &&
+                                              status != 'CANCELED')
                                             OutlinedButton.icon(
                                               onPressed: () => _showCredentialDialog(c),
                                               icon: const Icon(Icons.key_outlined, size: 16),
-                                              label: const Text('Credencial PPPoE / IPoE'),
+                                              label: const Text('Acesso'),
                                             ),
                                           if (status == 'DRAFT')
                                             FilledButton.tonal(
@@ -464,29 +452,36 @@ class _ContractsScreenState extends State<ContractsScreen> {
                                               child: const Text('Ativar'),
                                             ),
                                           if (widget.session.canManageBilling && status == 'ACTIVE')
-                                            TextButton.icon(
-                                              onPressed: () => _promptAuditedAction(
+                                            TextButton(
+                                              onPressed: () => _promptAction(
                                                 c['id'].toString(),
                                                 'block',
-                                                'Bloquear Contrato no RADIUS',
+                                                'Bloquear Contrato',
                                               ),
-                                              icon: const Icon(
-                                                Icons.block,
-                                                size: 16,
-                                                color: Color(0xFFDC2626),
-                                              ),
-                                              label: const Text('Bloquear'),
+                                              child: const Text('Bloquear'),
                                             ),
                                           if (widget.session.canManageBilling &&
                                               status == 'BLOCKED')
-                                            FilledButton.tonalIcon(
-                                              onPressed: () => _promptAuditedAction(
+                                            FilledButton.tonal(
+                                              onPressed: () => _promptAction(
                                                 c['id'].toString(),
                                                 'unblock',
-                                                'Desbloquear Contrato Manualmente',
+                                                'Desbloquear Contrato',
                                               ),
-                                              icon: const Icon(Icons.lock_open, size: 16),
-                                              label: const Text('Desbloquear'),
+                                              child: const Text('Desbloquear'),
+                                            ),
+                                          if (widget.session.canManageBilling &&
+                                              status != 'CANCELED')
+                                            TextButton(
+                                              onPressed: () => _promptAction(
+                                                c['id'].toString(),
+                                                'cancel',
+                                                'Cancelar Contrato',
+                                              ),
+                                              child: const Text(
+                                                'Cancelar',
+                                                style: TextStyle(color: Color(0xFFDC2626)),
+                                              ),
                                             ),
                                         ],
                                       ),

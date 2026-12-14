@@ -97,6 +97,13 @@ public class CustomerController {
         return customerService.addAddress(id, request.toInput());
     }
 
+    @PutMapping("/{customerId}/addresses/{addressId}")
+    public CustomerService.AddressView updateAddress(@PathVariable UUID customerId,
+                                                     @PathVariable UUID addressId,
+                                                     @Valid @RequestBody AddressPayload request) {
+        return customerService.updateAddress(customerId, addressId, request.toInput());
+    }
+
     @PatchMapping("/{customerId}/addresses/{addressId}/coordinates")
     public CustomerService.AddressView updateCoordinates(@PathVariable UUID customerId,
                                                          @PathVariable UUID addressId,

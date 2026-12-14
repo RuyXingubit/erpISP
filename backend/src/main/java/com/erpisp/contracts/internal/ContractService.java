@@ -126,14 +126,37 @@ public class ContractService implements ContractManagementApi {
         plan.update(name, downloadKbps, uploadKbps, monthlyPrice, active);
         planRepository.save(plan);
 
-        List<RadiusAttributeSpec> savedSpecs = replacePlanAttributes(plan.getId(), radiusAttributes);
-        eventPublisher.publishEvent(new PlanRadiusSyncedEvent(plan.getId(), plan.getCode(), plan.isBlockProfile(), savedSpecs));
+        List<RadiusAttributeSpec> effectiveSpecs;
+        if (radiusAttributes != null) {
+            effectiveSpecs = replacePlanAttributes(plan.getId(), radiusAttributes);
+            eventPublisher.publishEvent(new PlanRadiusSyncedEvent(plan.getId(), plan.getCode(), plan.isBlockProfile(), effectiveSpecs));
+        } else {
+            effectiveSpecs = attributeRepository.findByPlanId(plan.getId()).stream()
+                    .map(a -> new RadiusAttributeSpec(a.getAttribute(), a.getOp(), a.getValue()))
+                    .toList();
+        }
 
         auditService.record(
                 "PLAN_UPDATE",
                 "PLAN",
                 plan.getId().toString(),
-                Map.of("code", plan.getCode(), "blockProfile", plan.isBlockProfile(), "attributesCount", savedSpecs.size())
+                Map.of("code", plan.getCode(), "monthlyPrice", plan.getMonthlyPrice())
+        );
+        return toPlanView(plan, effectiveSpecs);
+    }
+
+    @Transactional
+    public PlanView updatePlanRadiusAttributes(UUID planId, List<RadiusAttributeSpec> radiusAttributes) {
+        Plan plan = planRepository.findById(planId)
+                .orElseThrow(() -> new ResourceNotFoundException("Plano não encontrado."));
+        List<RadiusAttributeSpec> savedSpecs = replacePlanAttributes(plan.getId(), radiusAttributes);
+        eventPublisher.publishEvent(new PlanRadiusSyncedEvent(plan.getId(), plan.getCode(), plan.isBlockProfile(), savedSpecs));
+
+        auditService.record(
+                "PLAN_RADIUS_UPDATE",
+                "PLAN",
+                plan.getId().toString(),
+                Map.of("code", plan.getCode(), "attributesCount", savedSpecs.size())
         );
         return toPlanView(plan, savedSpecs);
     }

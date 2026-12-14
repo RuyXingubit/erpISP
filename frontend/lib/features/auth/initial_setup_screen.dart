@@ -54,7 +54,7 @@ class _InitialSetupScreenState extends State<InitialSetupScreen> {
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
+            constraints: const BoxConstraints(maxWidth: 420),
             child: Card(
               child: Padding(
                 padding: const EdgeInsets.all(28),
@@ -64,61 +64,14 @@ class _InitialSetupScreenState extends State<InitialSetupScreen> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFDBEAFE),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: const Icon(
-                              Icons.shield_outlined,
-                              color: Color(0xFF1D4ED8),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          const Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Primeiro Acesso — Setup Inicial',
-                                  style: TextStyle(
-                                    fontSize: 19,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                Text(
-                                  'Crie o primeiro Administrador do seu Provedor',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: Color(0xFF64748B),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                      const Text(
+                        'Configuração Inicial',
+                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
                       ),
-                      const SizedBox(height: 16),
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
-                        ),
-                        child: const Text(
-                          'Por segurança, nenhuma senha padrão foi criada.\n'
-                          'Copie o SETUP TOKEN único gerado na VPS com:\n'
-                          'docker logs erpisp-backend | grep "SETUP TOKEN"',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Color(0xFF334155),
-                            height: 1.4,
-                          ),
-                        ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Informe o SETUP TOKEN do log do servidor e crie a conta de administrador.',
+                        style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
                       ),
                       const SizedBox(height: 20),
                       if (_error != null) ...[
@@ -141,59 +94,47 @@ class _InitialSetupScreenState extends State<InitialSetupScreen> {
                         obscureText: _obscureToken,
                         style: const TextStyle(fontFamily: 'monospace'),
                         decoration: InputDecoration(
-                          labelText: 'Token de Instalação (SETUP TOKEN)',
-                          prefixIcon: const Icon(Icons.vpn_key_outlined),
+                          labelText: 'Token',
                           suffixIcon: IconButton(
                             icon: Icon(
-                              _obscureToken ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                              _obscureToken
+                                  ? Icons.visibility_outlined
+                                  : Icons.visibility_off_outlined,
                             ),
                             onPressed: () => setState(() => _obscureToken = !_obscureToken),
                           ),
                         ),
                         validator: (v) =>
-                            (v == null || v.trim().isEmpty) ? 'Informe o token exibido no log' : null,
+                            (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
                       ),
                       const SizedBox(height: 14),
                       TextFormField(
                         controller: _nameCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Nome do Administrador',
-                          prefixIcon: Icon(Icons.person_outline),
-                        ),
+                        decoration: const InputDecoration(labelText: 'Nome'),
                         validator: (v) =>
-                            (v == null || v.trim().isEmpty) ? 'Informe seu nome' : null,
+                            (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
                       ),
                       const SizedBox(height: 14),
                       TextFormField(
                         controller: _emailCtrl,
                         keyboardType: TextInputType.emailAddress,
-                        decoration: const InputDecoration(
-                          labelText: 'E-mail Administrativo',
-                          prefixIcon: Icon(Icons.alternate_email),
-                        ),
+                        decoration: const InputDecoration(labelText: 'E-mail'),
                         validator: (v) =>
-                            (v == null || !v.contains('@')) ? 'Informe um e-mail válido' : null,
+                            (v == null || !v.contains('@')) ? 'E-mail inválido' : null,
                       ),
                       const SizedBox(height: 14),
                       TextFormField(
                         controller: _passwordCtrl,
                         obscureText: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Senha Forte (mínimo 10 caracteres)',
-                          prefixIcon: Icon(Icons.lock_outline),
-                        ),
-                        validator: (v) => (v == null || v.length < 10)
-                            ? 'A senha deve ter ao menos 10 caracteres'
-                            : null,
+                        decoration: const InputDecoration(labelText: 'Senha (mín. 10 caracteres)'),
+                        validator: (v) =>
+                            (v == null || v.length < 10) ? 'Mínimo de 10 caracteres' : null,
                       ),
                       const SizedBox(height: 14),
                       TextFormField(
                         controller: _confirmPasswordCtrl,
                         obscureText: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Confirmar Senha',
-                          prefixIcon: Icon(Icons.check_circle_outline),
-                        ),
+                        decoration: const InputDecoration(labelText: 'Confirmar senha'),
                         onFieldSubmitted: (_) => _submit(),
                         validator: (v) =>
                             v != _passwordCtrl.text ? 'As senhas não conferem' : null,
@@ -202,18 +143,17 @@ class _InitialSetupScreenState extends State<InitialSetupScreen> {
                       ListenableBuilder(
                         listenable: widget.session,
                         builder: (context, _) {
-                          return FilledButton.icon(
+                          return FilledButton(
                             onPressed: widget.session.isLoading ? null : _submit,
-                            icon: widget.session.isLoading
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : const Icon(Icons.verified_user_outlined),
-                            label: const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 12),
-                              child: Text('Concluir Setup e Acessar Painel'),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              child: widget.session.isLoading
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Text('Concluir'),
                             ),
                           );
                         },

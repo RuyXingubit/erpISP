@@ -40,7 +40,7 @@ class _LoginScreenState extends State<LoginScreen> {
     return Scaffold(
       body: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
+          constraints: const BoxConstraints(maxWidth: 380),
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Card(
@@ -54,37 +54,16 @@ class _LoginScreenState extends State<LoginScreen> {
                     children: [
                       Row(
                         children: [
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: Theme.of(context).colorScheme.primaryContainer,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Icon(
-                              Icons.router_outlined,
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
+                          Icon(
+                            Icons.router_outlined,
+                            color: Theme.of(context).colorScheme.primary,
                           ),
-                          const SizedBox(width: 12),
-                          const Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'erpISP',
-                                  style: TextStyle(
-                                    fontSize: 22,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                Text(
-                                  'Gestão Simples e Segura para Provedores',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: Color(0xFF64748B),
-                                  ),
-                                ),
-                              ],
+                          const SizedBox(width: 10),
+                          const Text(
+                            'erpISP',
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.bold,
                             ),
                           ),
                         ],
@@ -107,42 +86,35 @@ class _LoginScreenState extends State<LoginScreen> {
                       ],
                       TextFormField(
                         controller: _emailCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'E-mail do Operador',
-                          prefixIcon: Icon(Icons.alternate_email),
-                        ),
+                        decoration: const InputDecoration(labelText: 'E-mail'),
                         keyboardType: TextInputType.emailAddress,
                         validator: (v) =>
-                            (v == null || !v.contains('@')) ? 'Informe um e-mail válido' : null,
+                            (v == null || !v.contains('@')) ? 'E-mail inválido' : null,
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 14),
                       TextFormField(
                         controller: _passwordCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Senha',
-                          prefixIcon: Icon(Icons.lock_outline),
-                        ),
+                        decoration: const InputDecoration(labelText: 'Senha'),
                         obscureText: true,
                         onFieldSubmitted: (_) => _submit(),
                         validator: (v) =>
-                            (v == null || v.isEmpty) ? 'Informe sua senha' : null,
+                            (v == null || v.isEmpty) ? 'Informe a senha' : null,
                       ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 22),
                       ListenableBuilder(
                         listenable: widget.session,
                         builder: (context, _) {
-                          return FilledButton.icon(
+                          return FilledButton(
                             onPressed: widget.session.isLoading ? null : _submit,
-                            icon: widget.session.isLoading
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : const Icon(Icons.login),
-                            label: const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 12),
-                              child: Text('Entrar no Painel'),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              child: widget.session.isLoading
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Text('Entrar'),
                             ),
                           );
                         },
