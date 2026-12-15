@@ -58,6 +58,9 @@ public class AuthController {
 
     public record UpdateUserStatusRequest(boolean active) {}
     public record UpdateUserDepartmentsRequest(@NotNull List<Department> departments) {}
+    public record AdminResetPasswordRequest(
+            @NotBlank @Size(min = 8, message = "A nova senha deve ter no mínimo 8 caracteres") String newPassword
+    ) {}
 
     @GetMapping("/auth/setup-status")
     public IdentityService.SetupStatusResponse setupStatus() {
@@ -140,5 +143,15 @@ public class AuthController {
             @RequestBody UpdateUserStatusRequest request
     ) {
         return identityService.updateStatus(id, request.active());
+    }
+
+    @PostMapping("/users/{id}/reset-password")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasRole('ADMIN')")
+    public void resetPassword(
+            @PathVariable UUID id,
+            @Valid @RequestBody AdminResetPasswordRequest request
+    ) {
+        identityService.resetUserPasswordByAdmin(id, request.newPassword());
     }
 }

@@ -15,6 +15,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -48,17 +49,64 @@ public class BillingController {
             @NotBlank(message = "Informe o motivo do cancelamento para auditoria") String reason
     ) {}
 
+    public record UpdateGatewayConfigRequest(
+            boolean enabled,
+            boolean defaultGateway,
+            String chargeModality,
+            Integer validityAfterDueDays,
+            BigDecimal finePercent,
+            BigDecimal dailyInterestAmount,
+            String clientId,
+            String clientSecret,
+            String baseUrlOverride
+    ) {}
+
+    public record EmitChargeRequest(String gatewayCode) {}
+
     @GetMapping("/dashboard")
     public BillingService.BillingDashboardSummary dashboard() {
         return billingService.getDashboardSummary();
     }
 
+    @GetMapping("/gateways")
+    @PreAuthorize("hasRole('ADMIN')")
+    public List<BillingService.GatewayConfigView> listGateways() {
+        return billingService.listGatewayConfigs();
+    }
+
+    @PutMapping("/gateways/{code}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public BillingService.GatewayConfigView updateGateway(
+            @PathVariable String code,
+            @Valid @RequestBody UpdateGatewayConfigRequest request
+    ) {
+        return billingService.updateGatewayConfig(
+                code,
+                request.enabled(),
+                request.defaultGateway(),
+                request.chargeModality(),
+                request.validityAfterDueDays(),
+                request.finePercent(),
+                request.dailyInterestAmount(),
+                request.clientId(),
+                request.clientSecret(),
+                request.baseUrlOverride()
+        );
+    }
+
+    @PostMapping("/gateways/{code}/test-connection")
+    @PreAuthorize("hasRole('ADMIN')")
+    public BillingService.GatewayConnectionTestResult testGatewayConnection(@PathVariable String code) {
+        return billingService.testGatewayConnection(code);
+    }
+
     @GetMapping("/invoices")
     public List<BillingService.InvoiceView> listInvoices(
             @RequestParam(required = false) UUID contractId,
-            @RequestParam(required = false) InvoiceStatus status
+            @RequestParam(required = false) InvoiceStatus status,
+            @RequestParam(required = false) String q
     ) {
-        return billingService.listInvoices(contractId, status);
+        return billingService.listInvoices(contractId, status, q);
     }
 
     @GetMapping("/discounts")
@@ -87,6 +135,13 @@ public class BillingController {
                 YearMonth.parse(request.referenceMonth()),
                 request.gatewayCode()
         );
+    }
+
+    @PostMapping("/invoices/{id}/emit-charge")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCEIRO') or hasAuthority('DEPT_FINANCEIRO')")
+    public BillingService.InvoiceView emitCharge(@PathVariable UUID id,
+                                                 @RequestBody(required = false) EmitChargeRequest request) {
+        return billingService.emitInvoiceCharge(id, request != null ? request.gatewayCode() : null);
     }
 
     @PostMapping("/invoices/{id}/settle-manual")
@@ -118,11 +173,12 @@ public class BillingController {
     }
 
     @PostMapping("/webhooks/{gateway}")
-    public void receiveWebhook(
+    public Map<String, Object> receiveWebhook(
             @PathVariable String gateway,
-            @RequestHeader(value = "X-Webhook-Signature", required = false) String signature,
+            @RequestHeader(value = "X-Webhook-Signature", required = false) String xSignature,
             @RequestBody String rawPayload
     ) {
-        billingService.handleGatewayWebhook(gateway, signature, rawPayload);
+        billingService.handleGatewayWebhook(gateway, xSignature, rawPayload);
+        return Map.of("received", true);
     }
 }

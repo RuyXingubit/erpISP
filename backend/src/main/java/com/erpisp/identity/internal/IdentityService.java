@@ -172,6 +172,20 @@ public class IdentityService implements UserLookupApi {
         );
     }
 
+    @Transactional
+    public void resetUserPasswordByAdmin(UUID userId, String newPassword) {
+        AppUser user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Usuário não encontrado."));
+        user.setPasswordHash(passwordEncoder.encode(newPassword));
+        userRepository.save(user);
+        auditService.record(
+                "USER_PASSWORD_ADMIN_RESET",
+                "USER",
+                user.getId().toString(),
+                Map.of("email", user.getEmail())
+        );
+    }
+
     @Transactional(readOnly = true)
     public UserSummary findById(UUID id) {
         AppUser user = userRepository.findById(id)

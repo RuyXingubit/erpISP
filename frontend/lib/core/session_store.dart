@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'api_client.dart';
 import 'branding_store.dart';
+import 'browser_bridge.dart';
 import 'theme_store.dart';
 
 class UserProfile {
@@ -42,6 +43,8 @@ class UserProfile {
 }
 
 class SessionStore extends ChangeNotifier {
+  static const String tokenStorageKey = 'erp_access_token';
+
   final ApiClient api;
   final BrandingStore branding;
   final ThemeStore theme;
@@ -100,6 +103,24 @@ class SessionStore extends ChangeNotifier {
         _fetchSetupStatus(),
         branding.load(),
       ]);
+      if (!_setupRequired && _user == null) {
+        final savedToken = readLocalStorage(tokenStorageKey);
+        if (savedToken != null && savedToken.isNotEmpty) {
+          api.setAccessToken(savedToken);
+          try {
+            final me = await api.get('/api/auth/me');
+            if (me is Map<String, dynamic>) {
+              _user = UserProfile.fromJson(me);
+            } else {
+              api.setAccessToken(null);
+              removeLocalStorage(tokenStorageKey);
+            }
+          } catch (_) {
+            api.setAccessToken(null);
+            removeLocalStorage(tokenStorageKey);
+          }
+        }
+      }
     } finally {
       _checkingSetup = false;
       notifyListeners();
@@ -165,16 +186,32 @@ class SessionStore extends ChangeNotifier {
     }
   }
 
+  Future<void> changePassword(String currentPassword, String newPassword) async {
+    await api.post(
+      '/api/auth/change-password',
+      body: {
+        'currentPassword': currentPassword,
+        'newPassword': newPassword,
+      },
+    );
+  }
+
   void _applyLoginResponse(Map<String, dynamic> data) {
     final token = data['accessToken']?.toString();
     if (token == null || token.isEmpty) {
       throw const ApiException(500, 'Token de acesso ausente na resposta.');
     }
     api.setAccessToken(token);
+    writeLocalStorage(tokenStorageKey, token);
     _user = UserProfile.fromJson(data['user'] as Map<String, dynamic>);
   }
 
+  void clearPersistedSession() {
+    removeLocalStorage(tokenStorageKey);
+  }
+
   void logout() {
+    clearPersistedSession();
     api.setAccessToken(null);
     _user = null;
     notifyListeners();

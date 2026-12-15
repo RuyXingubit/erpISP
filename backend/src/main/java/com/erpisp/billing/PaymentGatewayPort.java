@@ -5,7 +5,7 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 /**
- * Porta Hexagonal plugável para adaptadores de cobrança bancária (ex.: Asaas, Efí, Inter).
+ * Porta Hexagonal plugável para adaptadores de cobrança bancária (ex.: Xingubit Pay, Efí, Inter).
  * No MVP opera por padrão com o adaptador MANUAL sem exigir chaves externas.
  */
 public interface PaymentGatewayPort {
@@ -21,8 +21,13 @@ public interface PaymentGatewayPort {
     record ChargeResponse(
             String externalChargeId,
             String pixPayload,
-            String paymentUrl
-    ) {}
+            String paymentUrl,
+            String pixQrCodeImage
+    ) {
+        public ChargeResponse(String externalChargeId, String pixPayload, String paymentUrl) {
+            this(externalChargeId, pixPayload, paymentUrl, null);
+        }
+    }
 
     record VerifiedWebhookEvent(
             String eventId,

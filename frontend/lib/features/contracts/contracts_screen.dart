@@ -3,7 +3,7 @@ import '../../core/session_store.dart';
 import '../../core/theme.dart';
 import '../../core/unsaved_changes_controller.dart';
 
-enum _ContractViewMode { list, createContract, credential, reasonAction }
+enum _ContractViewMode { list, createContract, credential, reasonAction, changePlan }
 
 class ContractsScreen extends StatefulWidget {
   final SessionStore session;
@@ -23,6 +23,8 @@ class _ContractsScreenState extends State<ContractsScreen> {
   bool _loading = true;
   String? _error;
   List<Map<String, dynamic>> _contracts = const [];
+  final _searchCtrl = TextEditingController();
+  String? _statusFilter;
 
   _ContractViewMode _mode = _ContractViewMode.list;
   bool _saving = false;
@@ -51,6 +53,9 @@ class _ContractsScreenState extends State<ContractsScreen> {
   final _ipCtrl = TextEditingController();
   bool _credEnabled = true;
 
+  // Trocar Plano
+  String? _newPlanId;
+
   // Motivo (Bloquear / Desbloquear / Cancelar)
   String _actionPath = '';
   String _actionTitle = '';
@@ -78,6 +83,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
   @override
   void dispose() {
     widget.guard.clear();
+    _searchCtrl.dispose();
     for (final c in _allControllers) {
       c.dispose();
     }
@@ -105,6 +111,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
           _credEnabled.toString(),
         ].join('|'),
       _ContractViewMode.reasonAction => _reasonCtrl.text.trim(),
+      _ContractViewMode.changePlan => _newPlanId ?? '',
     };
   }
 
@@ -137,6 +144,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
       _ContractViewMode.createContract => _saveNewContract(),
       _ContractViewMode.credential => _saveCredential(),
       _ContractViewMode.reasonAction => _saveReasonAction(),
+      _ContractViewMode.changePlan => _saveChangePlan(),
       _ContractViewMode.list => Future.value(true),
     };
   }
@@ -339,6 +347,73 @@ class _ContractsScreenState extends State<ContractsScreen> {
     }
   }
 
+  Future<void> _openChangePlan(Map<String, dynamic> contract) async {
+    try {
+      final plansRes = await widget.session.api.get('/api/plans') as List;
+      final plans = plansRes
+          .cast<Map<String, dynamic>>()
+          .where((p) => p['blockProfile'] != true && p['active'] == true)
+          .toList();
+      if (!mounted) return;
+      if (plans.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Nenhum plano ativo disponível.')),
+        );
+        return;
+      }
+
+      final currentPlanId = contract['planId']?.toString();
+      final hasCurrent = currentPlanId != null &&
+          plans.any((p) => p['id'].toString() == currentPlanId);
+      _targetContract = contract;
+      _plans = plans;
+      _newPlanId = hasCurrent ? currentPlanId : plans.first['id'].toString();
+      _formError = null;
+      _mode = _ContractViewMode.changePlan;
+      _initialSnapshot = _currentSnapshot();
+      widget.guard.clear();
+      setState(() {});
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+      );
+    }
+  }
+
+  Future<bool> _saveChangePlan() async {
+    if (_targetContract == null || _newPlanId == null) {
+      setState(() => _formError = 'Selecione o novo plano.');
+      return false;
+    }
+    setState(() {
+      _saving = true;
+      _formError = null;
+    });
+    try {
+      await widget.session.api.put(
+        '/api/contracts/${_targetContract!['id']}/plan',
+        body: {'planId': _newPlanId},
+      );
+      _closeToListDirect();
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Plano alterado.')),
+        );
+      }
+      return true;
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _formError = e.toString();
+        });
+      }
+      return false;
+    }
+  }
+
   String _statusLabel(String status) {
     return switch (status) {
       'ACTIVE' => 'Ativo',
@@ -384,11 +459,41 @@ class _ContractsScreenState extends State<ContractsScreen> {
       _ContractViewMode.createContract => _buildCreateContractForm(),
       _ContractViewMode.credential => _buildCredentialForm(),
       _ContractViewMode.reasonAction => _buildReasonForm(),
+      _ContractViewMode.changePlan => _buildChangePlanForm(),
       _ContractViewMode.list => _buildListView(),
     };
   }
 
   Widget _buildListView() {
+    final pendingCount =
+        _contracts.where((c) => c['status'] == 'PENDING_ACTIVATION').length;
+    final activeCount = _contracts.where((c) => c['status'] == 'ACTIVE').length;
+    final blockedCount = _contracts.where((c) => c['status'] == 'BLOCKED').length;
+    final canceledCount =
+        _contracts.where((c) => c['status'] == 'CANCELED').length;
+
+    final statusFilters = <({String? code, String label})>[
+      (code: null, label: 'Todos (${_contracts.length})'),
+      (
+        code: 'PENDING_ACTIVATION',
+        label: 'Aguardando Conexão ($pendingCount)',
+      ),
+      (code: 'ACTIVE', label: 'Ativos ($activeCount)'),
+      (code: 'BLOCKED', label: 'Bloqueados ($blockedCount)'),
+      (code: 'CANCELED', label: 'Cancelados ($canceledCount)'),
+    ];
+
+    final query = _searchCtrl.text.trim().toLowerCase();
+    final filtered = _contracts.where((c) {
+      final status = c['status']?.toString() ?? 'PENDING_ACTIVATION';
+      if (_statusFilter != null && status != _statusFilter) return false;
+      if (query.isEmpty) return true;
+      final customer = c['customerName']?.toString().toLowerCase() ?? '';
+      final plan = c['planName']?.toString().toLowerCase() ?? '';
+      final addr = c['installationAddressSummary']?.toString().toLowerCase() ?? '';
+      return customer.contains(query) || plan.contains(query) || addr.contains(query);
+    }).toList();
+
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -409,19 +514,56 @@ class _ContractsScreenState extends State<ContractsScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _searchCtrl,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              hintText: 'Buscar por cliente, plano ou endereço...',
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: _searchCtrl.text.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.clear, size: 18),
+                      onPressed: () {
+                        _searchCtrl.clear();
+                        setState(() {});
+                      },
+                    )
+                  : null,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final f in statusFilters)
+                ChoiceChip(
+                  label: Text(f.label),
+                  selected: _statusFilter == f.code,
+                  onSelected: (_) => setState(() => _statusFilter = f.code),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
                 : _error != null
                     ? Center(child: Text('Erro: $_error'))
-                    : _contracts.isEmpty
-                        ? const Center(child: Text('Nenhum contrato cadastrado.'))
+                    : filtered.isEmpty
+                        ? Center(
+                            child: Text(
+                              _contracts.isEmpty
+                                  ? 'Nenhum contrato cadastrado.'
+                                  : 'Nenhum contrato encontrado.',
+                            ),
+                          )
                         : ListView.separated(
-                            itemCount: _contracts.length,
+                            itemCount: filtered.length,
                             separatorBuilder: (_, _) => const SizedBox(height: 8),
                             itemBuilder: (context, index) {
-                              final c = _contracts[index];
+                              final c = filtered[index];
                               final status = c['status']?.toString() ?? 'PENDING_ACTIVATION';
                               final activatedAt = _formatDateTime(c['activatedAt']?.toString());
                               final regimeSummary =
@@ -434,21 +576,29 @@ class _ContractsScreenState extends State<ContractsScreen> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Row(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
-                                          ErpTheme.statusChip(
-                                            _statusLabel(status),
-                                            _statusColor(status),
-                                          ),
-                                          const SizedBox(width: 10),
                                           Expanded(
-                                            child: Text(
-                                              '${c['customerName']} — ${c['planName']}',
-                                              style: const TextStyle(
-                                                fontSize: 15,
-                                                fontWeight: FontWeight.bold,
-                                              ),
+                                            child: Wrap(
+                                              spacing: 8,
+                                              runSpacing: 6,
+                                              crossAxisAlignment: WrapCrossAlignment.center,
+                                              children: [
+                                                ErpTheme.statusChip(
+                                                  _statusLabel(status),
+                                                  _statusColor(status),
+                                                ),
+                                                Text(
+                                                  '${c['customerName']} — ${c['planName']}',
+                                                  style: const TextStyle(
+                                                    fontSize: 15,
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                                ),
+                                              ],
                                             ),
                                           ),
+                                          const SizedBox(width: 8),
                                           Text(
                                             'R\$ ${c['monthlyPrice']} • Venc. dia ${c['billingDay']}',
                                             style: const TextStyle(fontWeight: FontWeight.w600),
@@ -482,6 +632,12 @@ class _ContractsScreenState extends State<ContractsScreen> {
                                               onPressed: () => _openCredentialForm(c),
                                               icon: const Icon(Icons.key_outlined, size: 16),
                                               label: const Text('Acesso'),
+                                            ),
+                                          if (widget.session.canManageBilling &&
+                                              status != 'CANCELED')
+                                            OutlinedButton(
+                                              onPressed: () => _openChangePlan(c),
+                                              child: const Text('Trocar Plano'),
                                             ),
                                           if (status == 'PENDING_ACTIVATION' || status == 'DRAFT')
                                             FilledButton.tonal(
@@ -919,6 +1075,92 @@ class _ContractsScreenState extends State<ContractsScreen> {
                         ),
                       ],
                     ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildChangePlanForm() {
+    final contract = _targetContract;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    onPressed: _requestCloseForm,
+                    icon: const Icon(Icons.arrow_back),
+                    tooltip: 'Voltar',
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      'Trocar Plano — ${contract?['customerName'] ?? ''}',
+                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_formError != null) ...[
+                        ErpTheme.errorBanner(_formError!),
+                        const SizedBox(height: 12),
+                      ],
+                      Text(
+                        'Plano atual: ${contract?['planName'] ?? ''} (R\$ ${contract?['monthlyPrice'] ?? ''})',
+                        style: TextStyle(color: ErpTheme.mutedText(context)),
+                      ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        key: ValueKey('change_plan_${contract?['id']}'),
+                        initialValue: _newPlanId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Novo Plano'),
+                        items: _plans
+                            .map(
+                              (p) => DropdownMenuItem(
+                                value: p['id'].toString(),
+                                child: Text('${p['name']} - R\$ ${p['monthlyPrice']}'),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (v) {
+                          setState(() => _newPlanId = v);
+                          _syncGuard();
+                        },
+                      ),
+                      const SizedBox(height: 20),
+                      Row(
+                        children: [
+                          FilledButton(
+                            onPressed: _saving ? null : () => _saveChangePlan(),
+                            child: const Text('Salvar'),
+                          ),
+                          const SizedBox(width: 12),
+                          TextButton(
+                            onPressed: _requestCloseForm,
+                            child: const Text('Cancelar'),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
               ),

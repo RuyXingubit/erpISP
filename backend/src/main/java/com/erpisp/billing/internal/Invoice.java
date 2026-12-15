@@ -63,6 +63,9 @@ public class Invoice {
     @Column(name = "payment_url")
     private String paymentUrl;
 
+    @Column(name = "pix_qr_code_image")
+    private String pixQrCodeImage;
+
     @Column(name = "manual_settlement_note")
     private String manualSettlementNote;
 
@@ -108,14 +111,21 @@ public class Invoice {
     public String getExternalChargeId() { return externalChargeId; }
     public String getPixPayload() { return pixPayload; }
     public String getPaymentUrl() { return paymentUrl; }
+    public String getPixQrCodeImage() { return pixQrCodeImage; }
     public String getManualSettlementNote() { return manualSettlementNote; }
     public Instant getCreatedAt() { return createdAt; }
 
     public void attachGatewayCharge(String gateway, String chargeId, String pixPayload, String paymentUrl) {
+        attachGatewayCharge(gateway, chargeId, pixPayload, paymentUrl, null);
+    }
+
+    public void attachGatewayCharge(String gateway, String chargeId, String pixPayload, String paymentUrl,
+                                    String pixQrCodeImage) {
         this.externalGateway = gateway;
         this.externalChargeId = chargeId;
         this.pixPayload = pixPayload;
         this.paymentUrl = paymentUrl;
+        this.pixQrCodeImage = pixQrCodeImage;
     }
 
     public void markPaid(PaymentMethod method, String note) {

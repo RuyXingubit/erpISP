@@ -10,6 +10,9 @@ import com.erpisp.shared.AuditService;
 import com.erpisp.shared.BusinessException;
 import com.erpisp.shared.ProviderClock;
 import com.erpisp.shared.ResourceNotFoundException;
+import com.erpisp.shared.SecretCryptoService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
@@ -32,11 +35,15 @@ import java.util.stream.Collectors;
 @Service
 public class BillingService {
 
+    private static final Logger log = LoggerFactory.getLogger(BillingService.class);
+
     private final InvoiceRepository invoiceRepository;
     private final ContractDiscountRepository discountRepository;
     private final WebhookEventRecordRepository webhookRepository;
+    private final PaymentGatewayConfigRepository gatewayConfigRepository;
     private final ContractManagementApi contractManagementApi;
     private final ProviderClock providerClock;
+    private final SecretCryptoService secretCryptoService;
     private final AuditService auditService;
     private final ApplicationEventPublisher eventPublisher;
     private final CompletedEventPublications completedEventPublications;
@@ -47,8 +54,10 @@ public class BillingService {
     public BillingService(InvoiceRepository invoiceRepository,
                           ContractDiscountRepository discountRepository,
                           WebhookEventRecordRepository webhookRepository,
+                          PaymentGatewayConfigRepository gatewayConfigRepository,
                           ContractManagementApi contractManagementApi,
                           ProviderClock providerClock,
+                          SecretCryptoService secretCryptoService,
                           AuditService auditService,
                           ApplicationEventPublisher eventPublisher,
                           CompletedEventPublications completedEventPublications,
@@ -57,8 +66,10 @@ public class BillingService {
         this.invoiceRepository = invoiceRepository;
         this.discountRepository = discountRepository;
         this.webhookRepository = webhookRepository;
+        this.gatewayConfigRepository = gatewayConfigRepository;
         this.contractManagementApi = contractManagementApi;
         this.providerClock = providerClock;
+        this.secretCryptoService = secretCryptoService;
         this.auditService = auditService;
         this.eventPublisher = eventPublisher;
         this.completedEventPublications = completedEventPublications;
@@ -90,6 +101,7 @@ public class BillingService {
             String externalChargeId,
             String pixPayload,
             String paymentUrl,
+            String pixQrCodeImage,
             String manualSettlementNote,
             Instant createdAt
     ) {}
@@ -132,6 +144,23 @@ public class BillingService {
             List<String> availableGateways
     ) {}
 
+    public record GatewayConfigView(
+            String gatewayCode,
+            boolean enabled,
+            boolean defaultGateway,
+            String chargeModality,
+            int validityAfterDueDays,
+            BigDecimal finePercent,
+            BigDecimal dailyInterestAmount,
+            boolean hasClientId,
+            boolean hasClientSecret,
+            String maskedClientId,
+            String baseUrlOverride,
+            Instant updatedAt
+    ) {}
+
+    public record GatewayConnectionTestResult(boolean ok, String message) {}
+
     @Transactional(readOnly = true)
     public BillingDashboardSummary getDashboardSummary() {
         List<Invoice> all = invoiceRepository.findAll();
@@ -167,7 +196,159 @@ public class BillingService {
     }
 
     @Transactional(readOnly = true)
+    public List<GatewayConfigView> listGatewayConfigs() {
+        Map<String, PaymentGatewayConfig> byCode = new LinkedHashMap<>();
+        for (PaymentGatewayConfig cfg : gatewayConfigRepository.findAllByOrderByGatewayCodeAsc()) {
+            byCode.put(cfg.getGatewayCode().toUpperCase(Locale.ROOT), cfg);
+        }
+        List<GatewayConfigView> result = new ArrayList<>();
+        PaymentGatewayConfig xingubit = byCode.remove("XINGUBIT");
+        result.add(xingubit != null
+                ? toGatewayConfigView(xingubit)
+                : new GatewayConfigView(
+                        "XINGUBIT",
+                        false,
+                        false,
+                        "COBV",
+                        30,
+                        new BigDecimal("0.00"),
+                        new BigDecimal("0.00"),
+                        false,
+                        false,
+                        null,
+                        null,
+                        null
+                ));
+        for (PaymentGatewayConfig other : byCode.values()) {
+            result.add(toGatewayConfigView(other));
+        }
+        result.sort(Comparator.comparing(GatewayConfigView::gatewayCode));
+        return result;
+    }
+
+    @Transactional
+    public GatewayConfigView updateGatewayConfig(String gatewayCode,
+                                                 boolean enabled,
+                                                 boolean defaultGateway,
+                                                 String chargeModality,
+                                                 Integer validityAfterDueDays,
+                                                 BigDecimal finePercent,
+                                                 BigDecimal dailyInterestAmount,
+                                                 String clientId,
+                                                 String clientSecret,
+                                                 String baseUrlOverride) {
+        String normalizedCode = gatewayCode == null ? "" : gatewayCode.trim().toUpperCase(Locale.ROOT);
+        if (normalizedCode.isBlank() || "MANUAL".equals(normalizedCode) || !gatewaysByCode.containsKey(normalizedCode)) {
+            throw new BusinessException("Gateway de pagamento não suportado: " + normalizedCode);
+        }
+        String normalizedModality = (chargeModality == null || chargeModality.isBlank())
+                ? "COBV"
+                : chargeModality.trim().toUpperCase(Locale.ROOT);
+        if (!"COB".equals(normalizedModality) && !"COBV".equals(normalizedModality)) {
+            throw new BusinessException("Modalidade PIX inválida: use COB ou COBV.");
+        }
+
+        PaymentGatewayConfig config = gatewayConfigRepository.findByGatewayCodeIgnoreCase(normalizedCode)
+                .orElseGet(() -> new PaymentGatewayConfig(normalizedCode));
+
+        int effectiveValidityDays = validityAfterDueDays != null
+                ? validityAfterDueDays
+                : config.getValidityAfterDueDays();
+        if (effectiveValidityDays < 1 || effectiveValidityDays > 365) {
+            throw new BusinessException("Validade após vencimento deve estar entre 1 e 365 dias.");
+        }
+
+        BigDecimal effectiveFinePercent = finePercent != null
+                ? finePercent.setScale(2, RoundingMode.HALF_UP)
+                : config.getFinePercent();
+        if (effectiveFinePercent.compareTo(BigDecimal.ZERO) < 0
+                || effectiveFinePercent.compareTo(new BigDecimal("20.00")) > 0) {
+            throw new BusinessException("Multa percentual deve estar entre 0% e 20%.");
+        }
+
+        BigDecimal effectiveDailyInterest = dailyInterestAmount != null
+                ? dailyInterestAmount.setScale(2, RoundingMode.HALF_UP)
+                : config.getDailyInterestAmount();
+        if (effectiveDailyInterest.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException("Juros ao dia não pode ser negativo.");
+        }
+
+        String clientIdEncrypted = (clientId != null && !clientId.isBlank())
+                ? secretCryptoService.encrypt(clientId.trim())
+                : config.getClientIdEncrypted();
+        String clientSecretEncrypted = (clientSecret != null && !clientSecret.isBlank())
+                ? secretCryptoService.encrypt(clientSecret.trim())
+                : config.getClientSecretEncrypted();
+
+        boolean hasClientId = clientIdEncrypted != null && !clientIdEncrypted.isBlank();
+        boolean hasClientSecret = clientSecretEncrypted != null && !clientSecretEncrypted.isBlank();
+        if (enabled && (!hasClientId || !hasClientSecret)) {
+            throw new BusinessException("Informe o Client ID e o Client Secret do gateway Xingubit Pay.");
+        }
+
+        if (defaultGateway) {
+            for (PaymentGatewayConfig other : gatewayConfigRepository.findAll()) {
+                if (!other.getGatewayCode().equalsIgnoreCase(normalizedCode) && other.isDefaultGateway()) {
+                    other.setDefaultGateway(false);
+                    gatewayConfigRepository.save(other);
+                }
+            }
+        }
+
+        String sanitizedBaseUrl = (baseUrlOverride != null && !baseUrlOverride.isBlank())
+                ? baseUrlOverride.trim()
+                : null;
+
+        config.update(
+                enabled,
+                defaultGateway,
+                normalizedModality,
+                effectiveValidityDays,
+                effectiveFinePercent,
+                effectiveDailyInterest,
+                sanitizedBaseUrl,
+                clientIdEncrypted,
+                clientSecretEncrypted
+        );
+        gatewayConfigRepository.save(config);
+
+        if (gatewaysByCode.get(normalizedCode) instanceof XingubitPayGatewayAdapter xingubitAdapter) {
+            xingubitAdapter.invalidateTokenCache();
+        }
+
+        auditService.record(
+                "PAYMENT_GATEWAY_CONFIG_UPDATED",
+                "PAYMENT_GATEWAY_CONFIG",
+                normalizedCode,
+                Map.of(
+                        "enabled", config.isEnabled(),
+                        "defaultGateway", config.isDefaultGateway(),
+                        "chargeModality", config.getChargeModality(),
+                        "validityAfterDueDays", config.getValidityAfterDueDays(),
+                        "finePercent", config.getFinePercent(),
+                        "dailyInterestAmount", config.getDailyInterestAmount()
+                )
+        );
+
+        return toGatewayConfigView(config);
+    }
+
+    public GatewayConnectionTestResult testGatewayConnection(String gatewayCode) {
+        String normalizedCode = gatewayCode == null ? "" : gatewayCode.trim().toUpperCase(Locale.ROOT);
+        PaymentGatewayPort gateway = gatewaysByCode.get(normalizedCode);
+        if (gateway instanceof XingubitPayGatewayAdapter xingubitAdapter) {
+            return xingubitAdapter.testConnection();
+        }
+        throw new BusinessException("Teste de conexão não suportado para o gateway: " + normalizedCode);
+    }
+
+    @Transactional(readOnly = true)
     public List<InvoiceView> listInvoices(UUID contractId, InvoiceStatus status) {
+        return listInvoices(contractId, status, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<InvoiceView> listInvoices(UUID contractId, InvoiceStatus status, String q) {
         List<Invoice> invoices;
         if (contractId != null) {
             invoices = invoiceRepository.findByContractIdOrderByDueDateDesc(contractId);
@@ -176,7 +357,16 @@ public class BillingService {
         } else {
             invoices = invoiceRepository.findAllByOrderByDueDateDesc();
         }
-        return invoices.stream().map(this::enrichView).toList();
+        List<InvoiceView> views = invoices.stream().map(this::enrichView).toList();
+        if (q == null || q.isBlank()) {
+            return views;
+        }
+        String needle = q.trim().toLowerCase(Locale.ROOT);
+        return views.stream()
+                .filter(v -> (v.customerName() != null && v.customerName().toLowerCase(Locale.ROOT).contains(needle))
+                        || (v.planName() != null && v.planName().toLowerCase(Locale.ROOT).contains(needle))
+                        || (v.externalChargeId() != null && v.externalChargeId().toLowerCase(Locale.ROOT).contains(needle)))
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -293,6 +483,72 @@ public class BillingService {
 
         eventPublisher.publishEvent(new InvoiceCanceledEvent(invoice.getId(), invoice.getContractId()));
         evaluateAutoUnblock(invoice.getContractId(), invoice.getId());
+        return enrichView(invoice);
+    }
+
+    @Transactional
+    public InvoiceView emitInvoiceCharge(UUID invoiceId, String gatewayCode) {
+        Invoice invoice = invoiceRepository.findByIdForUpdate(invoiceId)
+                .orElseThrow(() -> new ResourceNotFoundException("Fatura não encontrada."));
+
+        if (invoice.getStatus() == InvoiceStatus.PAID || invoice.getStatus() == InvoiceStatus.CANCELED) {
+            throw new BusinessException("Somente faturas em aberto podem emitir cobrança externa.");
+        }
+        if (invoice.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException("Não é possível emitir cobrança externa para fatura zerada.");
+        }
+
+        String code;
+        if (gatewayCode == null || gatewayCode.isBlank()) {
+            code = resolveDefaultGatewayCode();
+            if ("MANUAL".equals(code)) {
+                boolean xingubitEnabled = gatewayConfigRepository.findByGatewayCodeIgnoreCase("XINGUBIT")
+                        .map(PaymentGatewayConfig::isEnabled)
+                        .orElse(false);
+                if (xingubitEnabled) {
+                    code = "XINGUBIT";
+                }
+            }
+        } else {
+            code = gatewayCode.trim().toUpperCase(Locale.ROOT);
+        }
+        if ("MANUAL".equals(code)) {
+            throw new BusinessException("Ative e configure o gateway Xingubit Pay em Configurações -> Cobrança.");
+        }
+        PaymentGatewayPort gateway = gatewaysByCode.get(code);
+        if (gateway == null) {
+            throw new BusinessException("Gateway não disponível: " + code);
+        }
+
+        ContractManagementApi.ContractBillingView contract =
+                contractManagementApi.requireContractForBilling(invoice.getContractId());
+
+        PaymentGatewayPort.ChargeResponse charge = gateway.createCharge(new PaymentGatewayPort.ChargeRequest(
+                invoice.getId(),
+                contract.customerId(),
+                contract.customerName(),
+                invoice.getAmount(),
+                invoice.getDueDate()
+        ));
+        invoice.attachGatewayCharge(
+                code,
+                charge.externalChargeId(),
+                charge.pixPayload(),
+                charge.paymentUrl(),
+                charge.pixQrCodeImage()
+        );
+        invoiceRepository.save(invoice);
+
+        auditService.record(
+                "INVOICE_CHARGE_EMITTED",
+                "INVOICE",
+                invoice.getId().toString(),
+                Map.of(
+                        "contractId", invoice.getContractId().toString(),
+                        "gateway", code,
+                        "externalChargeId", charge.externalChargeId() != null ? charge.externalChargeId() : ""
+                )
+        );
         return enrichView(invoice);
     }
 
@@ -653,6 +909,34 @@ public class BillingService {
 
         if (netAmount.compareTo(BigDecimal.ZERO) == 0) {
             invoice.markPaid(PaymentMethod.MANUAL, "Quitada integralmente por desconto/bonificação");
+        } else {
+            String defaultGateway = resolveDefaultGatewayCode();
+            if (!"MANUAL".equals(defaultGateway)) {
+                PaymentGatewayPort gateway = gatewaysByCode.get(defaultGateway);
+                if (gateway != null) {
+                    try {
+                        PaymentGatewayPort.ChargeResponse charge = gateway.createCharge(
+                                new PaymentGatewayPort.ChargeRequest(
+                                        invoice.getId(),
+                                        contract.customerId(),
+                                        contract.customerName(),
+                                        netAmount,
+                                        cycle.dueDate()
+                                )
+                        );
+                        invoice.attachGatewayCharge(
+                                defaultGateway,
+                                charge.externalChargeId(),
+                                charge.pixPayload(),
+                                charge.paymentUrl(),
+                                charge.pixQrCodeImage()
+                        );
+                    } catch (Exception ex) {
+                        log.warn("Falha ao emitir cobrança automática no gateway {} para fatura {}: {}",
+                                defaultGateway, invoice.getId(), ex.getMessage());
+                    }
+                }
+            }
         }
         invoiceRepository.save(invoice);
 
@@ -800,8 +1084,8 @@ public class BillingService {
                                                 BigDecimal amount,
                                                 String requestedGateway) {
         String code = (requestedGateway == null || requestedGateway.isBlank())
-                ? "MANUAL"
-                : requestedGateway.trim().toUpperCase();
+                ? resolveDefaultGatewayCode()
+                : requestedGateway.trim().toUpperCase(Locale.ROOT);
         PaymentGatewayPort gateway = gatewaysByCode.get(code);
         if (gateway == null) {
             throw new BusinessException("Gateway não disponível: " + code);
@@ -827,9 +1111,51 @@ public class BillingService {
                     amount,
                     dueDate
             ));
-            invoice.attachGatewayCharge(code, charge.externalChargeId(), charge.pixPayload(), charge.paymentUrl());
+            invoice.attachGatewayCharge(
+                    code,
+                    charge.externalChargeId(),
+                    charge.pixPayload(),
+                    charge.paymentUrl(),
+                    charge.pixQrCodeImage()
+            );
         }
         return invoiceRepository.save(invoice);
+    }
+
+    private String resolveDefaultGatewayCode() {
+        return gatewayConfigRepository.findFirstByEnabledTrueAndDefaultGatewayTrue()
+                .map(cfg -> cfg.getGatewayCode().trim().toUpperCase(Locale.ROOT))
+                .filter(gatewaysByCode::containsKey)
+                .orElse("MANUAL");
+    }
+
+    private GatewayConfigView toGatewayConfigView(PaymentGatewayConfig cfg) {
+        boolean hasClientId = cfg.getClientIdEncrypted() != null && !cfg.getClientIdEncrypted().isBlank();
+        boolean hasClientSecret = cfg.getClientSecretEncrypted() != null && !cfg.getClientSecretEncrypted().isBlank();
+        String maskedClientId = null;
+        if (hasClientId) {
+            String plainClientId = secretCryptoService.decrypt(cfg.getClientIdEncrypted());
+            if (plainClientId != null && !plainClientId.isBlank()) {
+                String trimmed = plainClientId.trim();
+                maskedClientId = trimmed.length() > 8
+                        ? trimmed.substring(0, 8) + "****"
+                        : trimmed.substring(0, Math.max(1, trimmed.length() / 2)) + "****";
+            }
+        }
+        return new GatewayConfigView(
+                cfg.getGatewayCode(),
+                cfg.isEnabled(),
+                cfg.isDefaultGateway(),
+                cfg.getChargeModality(),
+                cfg.getValidityAfterDueDays(),
+                cfg.getFinePercent(),
+                cfg.getDailyInterestAmount(),
+                hasClientId,
+                hasClientSecret,
+                maskedClientId,
+                cfg.getBaseUrlOverride(),
+                cfg.getUpdatedAt()
+        );
     }
 
     private void cancelAtGatewayIfPresent(Invoice invoice) {
@@ -864,6 +1190,7 @@ public class BillingService {
                 i.getExternalChargeId(),
                 i.getPixPayload(),
                 i.getPaymentUrl(),
+                i.getPixQrCodeImage(),
                 i.getManualSettlementNote(),
                 i.getCreatedAt()
         );

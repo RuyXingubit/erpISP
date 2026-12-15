@@ -64,6 +64,18 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
     widget.session.logout();
   }
 
+  Future<void> _openChangePasswordDialog() async {
+    final changed = await showDialog<bool>(
+      context: context,
+      builder: (_) => _ChangePasswordDialog(session: widget.session),
+    );
+    if (changed == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Senha alterada.')),
+      );
+    }
+  }
+
   List<_NavItem> _buildNavItems() {
     final items = <_NavItem>[
       _NavItem(
@@ -162,15 +174,16 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
           return Scaffold(
             body: Row(
               children: [
-                Container(
-                  width: 224,
-                  decoration: BoxDecoration(
-                    color: ErpTheme.sidebarBackground(context),
-                    border: Border(
-                      right: BorderSide(color: ErpTheme.borderColor(context)),
+                Material(
+                  color: ErpTheme.sidebarBackground(context),
+                  child: Container(
+                    width: 224,
+                    decoration: BoxDecoration(
+                      border: Border(
+                        right: BorderSide(color: ErpTheme.borderColor(context)),
+                      ),
                     ),
-                  ),
-                  child: Column(
+                    child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Material(
@@ -260,11 +273,30 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
                                 Expanded(
                                   child: OutlinedButton.icon(
                                     onPressed: _handleLogout,
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    ),
                                     icon: const Icon(Icons.logout, size: 16),
                                     label: const Text('Sair'),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
+                                const SizedBox(width: 6),
+                                IconButton.outlined(
+                                  tooltip: 'Alterar senha',
+                                  onPressed: _openChangePasswordDialog,
+                                  iconSize: 18,
+                                  style: IconButton.styleFrom(
+                                    side: BorderSide(
+                                      color: Theme.of(context).colorScheme.outline,
+                                    ),
+                                    fixedSize: const Size(38, 36),
+                                    minimumSize: const Size(38, 36),
+                                    padding: EdgeInsets.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  icon: const Icon(Icons.lock_outline),
+                                ),
+                                const SizedBox(width: 6),
                                 ThemeModeButton(
                                   themeStore: widget.session.theme,
                                   outlined: true,
@@ -276,6 +308,7 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
                       ),
                     ],
                   ),
+                ),
                 ),
                 Expanded(child: items[safeIndex].builder(pageKey)),
               ],
@@ -304,6 +337,11 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
               ),
             ),
             actions: [
+              IconButton(
+                tooltip: 'Alterar senha',
+                onPressed: _openChangePasswordDialog,
+                icon: const Icon(Icons.lock_outline),
+              ),
               ThemeModeButton(themeStore: widget.session.theme),
               IconButton(
                 tooltip: 'Sair',
@@ -370,6 +408,129 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
           body: items[safeIndex].builder(pageKey),
         );
       },
+    );
+  }
+}
+
+class _ChangePasswordDialog extends StatefulWidget {
+  final SessionStore session;
+
+  const _ChangePasswordDialog({required this.session});
+
+  @override
+  State<_ChangePasswordDialog> createState() => _ChangePasswordDialogState();
+}
+
+class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _currentCtrl = TextEditingController();
+  final _newCtrl = TextEditingController();
+  final _confirmCtrl = TextEditingController();
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _currentCtrl.dispose();
+    _newCtrl.dispose();
+    _confirmCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.session.changePassword(_currentCtrl.text, _newCtrl.text);
+      if (mounted) {
+        Navigator.of(context).pop(true);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = e.toString();
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Alterar Senha'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 400),
+        child: SingleChildScrollView(
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_error != null) ...[
+                  ErpTheme.errorBanner(_error!),
+                  const SizedBox(height: 12),
+                ],
+                TextFormField(
+                  controller: _currentCtrl,
+                  decoration: const InputDecoration(labelText: 'Senha atual'),
+                  obscureText: true,
+                  validator: (v) =>
+                      (v == null || v.isEmpty) ? 'Informe a senha atual' : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _newCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Nova senha (mín. 8 caracteres)',
+                  ),
+                  obscureText: true,
+                  validator: (v) =>
+                      (v == null || v.length < 8) ? 'Mínimo de 8 caracteres' : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _confirmCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Confirmar nova senha',
+                  ),
+                  obscureText: true,
+                  onFieldSubmitted: (_) => _saving ? null : _submit(),
+                  validator: (v) {
+                    if (v == null || v.isEmpty) {
+                      return 'Confirme a nova senha';
+                    }
+                    if (v != _newCtrl.text) {
+                      return 'As senhas não coincidem';
+                    }
+                    return null;
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _submit,
+          child: _saving
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Salvar'),
+        ),
+      ],
     );
   }
 }

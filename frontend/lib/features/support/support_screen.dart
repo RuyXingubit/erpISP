@@ -71,6 +71,7 @@ class _SupportScreenState extends State<SupportScreen> {
   String? _deptFilter;
   bool _onlyMine = false;
   String? _ticketStatusFilter;
+  final _searchCtrl = TextEditingController();
 
   List<Map<String, dynamic>> _requests = const [];
   List<Map<String, dynamic>> _tickets = const [];
@@ -139,6 +140,7 @@ class _SupportScreenState extends State<SupportScreen> {
   @override
   void dispose() {
     widget.guard.clear();
+    _searchCtrl.dispose();
     _clearDraftRequests();
     for (final c in _fixedControllers) {
       c.dispose();
@@ -768,9 +770,28 @@ class _SupportScreenState extends State<SupportScreen> {
 
   Widget _buildListView() {
     final currentUserId = widget.session.user?.id;
-    final visibleRequests = _onlyMine
-        ? _requests.where((r) => r['assignedUserId']?.toString() == currentUserId).toList()
-        : _requests;
+    final query = _searchCtrl.text.trim().toLowerCase();
+    final visibleRequests = _requests.where((r) {
+      if (_onlyMine && r['assignedUserId']?.toString() != currentUserId) {
+        return false;
+      }
+      if (query.isEmpty) return true;
+      final customer = r['customerName']?.toString().toLowerCase() ?? '';
+      final plan = r['planName']?.toString().toLowerCase() ?? '';
+      final notes = r['requesterNotes']?.toString().toLowerCase() ?? '';
+      return customer.contains(query) || plan.contains(query) || notes.contains(query);
+    }).toList();
+
+    final visibleTickets = query.isEmpty
+        ? _tickets
+        : _tickets.where((t) {
+            final customer = t['customerName']?.toString().toLowerCase() ?? '';
+            final subject = t['subject']?.toString().toLowerCase() ?? '';
+            final report = t['customerReport']?.toString().toLowerCase() ?? '';
+            return customer.contains(query) ||
+                subject.contains(query) ||
+                report.contains(query);
+          }).toList();
 
     return Padding(
       padding: const EdgeInsets.all(24),
@@ -821,6 +842,24 @@ class _SupportScreenState extends State<SupportScreen> {
                 onSelected: (_) => _switchTab(1),
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _searchCtrl,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              hintText: 'Buscar por cliente, assunto ou plano...',
+              prefixIcon: const Icon(Icons.search, size: 18),
+              suffixIcon: _searchCtrl.text.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.clear, size: 18),
+                      onPressed: () {
+                        _searchCtrl.clear();
+                        setState(() {});
+                      },
+                    )
+                  : null,
+            ),
           ),
           const SizedBox(height: 12),
           if (_activeTab == 0)
@@ -899,7 +938,7 @@ class _SupportScreenState extends State<SupportScreen> {
                     ? Center(child: Text('Erro: $_error'))
                     : _activeTab == 0
                         ? _buildRequestsList(visibleRequests)
-                        : _buildTicketsList(),
+                        : _buildTicketsList(visibleTickets),
           ),
         ],
       ),
@@ -1043,15 +1082,15 @@ class _SupportScreenState extends State<SupportScreen> {
     );
   }
 
-  Widget _buildTicketsList() {
-    if (_tickets.isEmpty) {
+  Widget _buildTicketsList(List<Map<String, dynamic>> tickets) {
+    if (tickets.isEmpty) {
       return const Center(child: Text('Nenhum atendimento registrado.'));
     }
     return ListView.separated(
-      itemCount: _tickets.length,
+      itemCount: tickets.length,
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (_, idx) {
-        final t = _tickets[idx];
+        final t = tickets[idx];
         final isOpen = t['status']?.toString() == 'OPEN';
         final requests = (t['requests'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
         return Card(

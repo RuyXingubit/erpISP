@@ -41,6 +41,12 @@ void writeLocalStorage(String key, String value) {
   } catch (_) {}
 }
 
+void removeLocalStorage(String key) {
+  try {
+    web.window.localStorage.removeItem(key);
+  } catch (_) {}
+}
+
 void syncDocumentColorScheme(String themeModeName) {
   try {
     final scheme = switch (themeModeName) {

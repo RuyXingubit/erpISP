@@ -26,8 +26,10 @@ class _NetworkScreenState extends State<NetworkScreen> {
   List<Map<String, dynamic>> _postAuth = const [];
   List<Map<String, dynamic>> _events = const [];
 
-  // Formulário inline: Novo Concentrador
-  bool _creatingNas = false;
+  // Formulário inline: Concentrador (Novo / Editar)
+  bool _nasFormOpen = false;
+  Map<String, dynamic>? _editingNas;
+  bool _nasActive = true;
   final _nasFormKey = GlobalKey<FormState>();
   final _nasNameCtrl = TextEditingController();
   final _nasIpCtrl = TextEditingController();
@@ -36,6 +38,8 @@ class _NetworkScreenState extends State<NetworkScreen> {
   final _nasTypeCtrl = TextEditingController(text: 'other');
   final _nasDescCtrl = TextEditingController();
   String _nasInitialSnapshot = '';
+
+  final _searchCtrl = TextEditingController();
 
   // Formulário inline: Novo Evento de Rede
   bool _creatingEvent = false;
@@ -80,13 +84,17 @@ class _NetworkScreenState extends State<NetworkScreen> {
   @override
   void dispose() {
     widget.guard.clear();
+    _searchCtrl.dispose();
     for (final c in [..._nasControllers, ..._eventControllers]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  String _nasSnapshot() => _nasControllers.map((c) => c.text.trim()).join('|');
+  String _nasSnapshot() => [
+        _nasActive.toString(),
+        ..._nasControllers.map((c) => c.text.trim()),
+      ].join('|');
 
   String _eventSnapshot() => _eventControllers.map((c) => c.text.trim()).join('|');
 
@@ -95,7 +103,7 @@ class _NetworkScreenState extends State<NetworkScreen> {
 
   void _syncGuard() {
     if (!mounted) return;
-    if (_creatingNas) {
+    if (_nasFormOpen) {
       widget.guard.update(
         isDirty: _nasSnapshot() != _nasInitialSnapshot,
         onSave: _saveNas,
@@ -119,7 +127,9 @@ class _NetworkScreenState extends State<NetworkScreen> {
   }
 
   void _closeSubFormsDirect() {
-    _creatingNas = false;
+    _nasFormOpen = false;
+    _editingNas = null;
+    _nasActive = true;
     _creatingEvent = false;
     _editingProfile = null;
     _editingAttrs = [];
@@ -137,7 +147,7 @@ class _NetworkScreenState extends State<NetworkScreen> {
 
   Future<void> _switchTab(int nextTab) async {
     if (nextTab == _activeTab &&
-        !_creatingNas &&
+        !_nasFormOpen &&
         !_creatingEvent &&
         _editingProfile == null) {
       return;
@@ -221,6 +231,8 @@ class _NetworkScreenState extends State<NetworkScreen> {
   }
 
   void _openCreateNas() {
+    _editingNas = null;
+    _nasActive = true;
     _nasNameCtrl.clear();
     _nasIpCtrl.clear();
     _nasSecretCtrl.clear();
@@ -230,7 +242,26 @@ class _NetworkScreenState extends State<NetworkScreen> {
     _formError = null;
     _editingProfile = null;
     _creatingEvent = false;
-    _creatingNas = true;
+    _nasFormOpen = true;
+    _activeTab = 1;
+    _nasInitialSnapshot = _nasSnapshot();
+    widget.guard.clear();
+    setState(() {});
+  }
+
+  void _openEditNas(Map<String, dynamic> nas) {
+    _editingNas = nas;
+    _nasActive = nas['active'] != false;
+    _nasNameCtrl.text = nas['name']?.toString() ?? '';
+    _nasIpCtrl.text = nas['ipAddress']?.toString() ?? '';
+    _nasSecretCtrl.clear();
+    _nasPortCtrl.text = (nas['coaPort'] ?? 3799).toString();
+    _nasTypeCtrl.text = nas['nasType']?.toString() ?? 'other';
+    _nasDescCtrl.text = nas['description']?.toString() ?? '';
+    _formError = null;
+    _editingProfile = null;
+    _creatingEvent = false;
+    _nasFormOpen = true;
     _activeTab = 1;
     _nasInitialSnapshot = _nasSnapshot();
     widget.guard.clear();
@@ -244,17 +275,33 @@ class _NetworkScreenState extends State<NetworkScreen> {
       _formError = null;
     });
     try {
-      await widget.session.api.post(
-        '/api/network/nas',
-        body: {
-          'name': _nasNameCtrl.text.trim(),
-          'ipAddress': _nasIpCtrl.text.trim(),
-          'secret': _nasSecretCtrl.text.trim(),
-          'coaPort': int.tryParse(_nasPortCtrl.text.trim()) ?? 3799,
-          'nasType': _nasTypeCtrl.text.trim(),
-          'description': _nasDescCtrl.text.trim(),
-        },
-      );
+      final secret = _nasSecretCtrl.text.trim();
+      final nasType = _nasTypeCtrl.text.trim();
+      if (_editingNas != null) {
+        await widget.session.api.put(
+          '/api/network/nas/${_editingNas!['id']}',
+          body: {
+            'name': _nasNameCtrl.text.trim(),
+            if (secret.isNotEmpty) 'secret': secret,
+            'coaPort': int.tryParse(_nasPortCtrl.text.trim()) ?? 3799,
+            'nasType': nasType.isEmpty ? 'other' : nasType,
+            'description': _nasDescCtrl.text.trim(),
+            'active': _nasActive,
+          },
+        );
+      } else {
+        await widget.session.api.post(
+          '/api/network/nas',
+          body: {
+            'name': _nasNameCtrl.text.trim(),
+            'ipAddress': _nasIpCtrl.text.trim(),
+            'secret': secret,
+            'coaPort': int.tryParse(_nasPortCtrl.text.trim()) ?? 3799,
+            'nasType': nasType.isEmpty ? 'other' : nasType,
+            'description': _nasDescCtrl.text.trim(),
+          },
+        );
+      }
       _closeSubFormsDirect();
       await _load();
       return true;
@@ -275,7 +322,8 @@ class _NetworkScreenState extends State<NetworkScreen> {
     _eventDescCtrl.clear();
     _formError = null;
     _editingProfile = null;
-    _creatingNas = false;
+    _nasFormOpen = false;
+    _editingNas = null;
     _creatingEvent = true;
     _activeTab = widget.session.isAdmin ? 4 : 3;
     _eventInitialSnapshot = _eventSnapshot();
@@ -338,7 +386,8 @@ class _NetworkScreenState extends State<NetworkScreen> {
         });
       }
     }
-    _creatingNas = false;
+    _nasFormOpen = false;
+    _editingNas = null;
     _creatingEvent = false;
     _editingProfile = profile;
     _editingAttrs = attrs;
@@ -381,6 +430,26 @@ class _NetworkScreenState extends State<NetworkScreen> {
     return '${mb.toStringAsFixed(1)} MB';
   }
 
+  Widget _buildNetworkSearchField() {
+    return TextField(
+      controller: _searchCtrl,
+      onChanged: (_) => setState(() {}),
+      decoration: InputDecoration(
+        hintText: 'Filtrar por login, IP ou MAC...',
+        prefixIcon: const Icon(Icons.search, size: 18),
+        suffixIcon: _searchCtrl.text.isNotEmpty
+            ? IconButton(
+                icon: const Icon(Icons.clear, size: 18),
+                onPressed: () {
+                  _searchCtrl.clear();
+                  setState(() {});
+                },
+              )
+            : null,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isAdmin = widget.session.isAdmin;
@@ -409,7 +478,7 @@ class _NetworkScreenState extends State<NetworkScreen> {
                 'Rede',
                 style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
               ),
-              if (!_creatingNas && !_creatingEvent && _editingProfile == null)
+              if (!_nasFormOpen && !_creatingEvent && _editingProfile == null)
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -458,8 +527,8 @@ class _NetworkScreenState extends State<NetworkScreen> {
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
-                : _creatingNas
-                    ? _buildCreateNasForm()
+                : _nasFormOpen
+                    ? _buildNasForm()
                     : _creatingEvent
                         ? _buildCreateEventForm()
                         : _editingProfile != null
@@ -472,37 +541,70 @@ class _NetworkScreenState extends State<NetworkScreen> {
   }
 
   Widget _buildTabContent(String tabCode) {
+    final query = _searchCtrl.text.trim().toLowerCase();
+
     if (tabCode == 'sessions') {
-      if (_sessions.isEmpty) {
-        return const Center(child: Text('Nenhum cliente conectado no momento.'));
-      }
-      return ListView.separated(
-        itemCount: _sessions.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 8),
-        itemBuilder: (_, idx) {
-          final s = _sessions[idx];
-          return Card(
-            child: ListTile(
-              leading: Icon(
-                Icons.wifi_tethering,
-                color: ErpTheme.accentForBrightness(context, const Color(0xFF059669)),
-              ),
-              title: Text(
-                '${s['username']} • ${s['framedIpAddress'] ?? '-'}',
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
-              subtitle: Text(
-                'MAC: ${s['callingStationId'] ?? '-'} • NAS: ${s['nasIpAddress']} • ↓ ${_formatBytes(s['outputOctets'])} / ↑ ${_formatBytes(s['inputOctets'])}',
-              ),
-              trailing: widget.session.canManageNetwork
-                  ? OutlinedButton(
-                      onPressed: () => _disconnectUser(s['username'].toString()),
-                      child: const Text('Desconectar'),
-                    )
-                  : null,
-            ),
-          );
-        },
+      final filtered = query.isEmpty
+          ? _sessions
+          : _sessions.where((s) {
+              final user = s['username']?.toString().toLowerCase() ?? '';
+              final ip = s['framedIpAddress']?.toString().toLowerCase() ?? '';
+              final mac = s['callingStationId']?.toString().toLowerCase() ?? '';
+              final nas = s['nasIpAddress']?.toString().toLowerCase() ?? '';
+              return user.contains(query) ||
+                  ip.contains(query) ||
+                  mac.contains(query) ||
+                  nas.contains(query);
+            }).toList();
+
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildNetworkSearchField(),
+          const SizedBox(height: 12),
+          Expanded(
+            child: filtered.isEmpty
+                ? Center(
+                    child: Text(
+                      _sessions.isEmpty
+                          ? 'Nenhum cliente conectado no momento.'
+                          : 'Nenhuma sessão encontrada.',
+                    ),
+                  )
+                : ListView.separated(
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (_, idx) {
+                      final s = filtered[idx];
+                      return Card(
+                        child: ListTile(
+                          leading: Icon(
+                            Icons.wifi_tethering,
+                            color: ErpTheme.accentForBrightness(
+                              context,
+                              const Color(0xFF059669),
+                            ),
+                          ),
+                          title: Text(
+                            '${s['username']} • ${s['framedIpAddress'] ?? '-'}',
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          subtitle: Text(
+                            'MAC: ${s['callingStationId'] ?? '-'} • NAS: ${s['nasIpAddress']} • ↓ ${_formatBytes(s['outputOctets'])} / ↑ ${_formatBytes(s['inputOctets'])}',
+                          ),
+                          trailing: widget.session.canManageNetwork
+                              ? OutlinedButton(
+                                  onPressed: () =>
+                                      _disconnectUser(s['username'].toString()),
+                                  child: const Text('Desconectar'),
+                                )
+                              : null,
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
       );
     }
 
@@ -523,9 +625,24 @@ class _NetworkScreenState extends State<NetworkScreen> {
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
               subtitle: Text('Porta CoA: ${n['coaPort']} • ${n['nasType']}'),
-              trailing: ErpTheme.statusChip(
-                n['active'] == true ? 'Ativo' : 'Inativo',
-                n['active'] == true ? const Color(0xFF059669) : const Color(0xFF64748B),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ErpTheme.statusChip(
+                    n['active'] == true ? 'Ativo' : 'Inativo',
+                    n['active'] == true
+                        ? const Color(0xFF059669)
+                        : const Color(0xFF64748B),
+                  ),
+                  if (widget.session.isAdmin) ...[
+                    const SizedBox(width: 4),
+                    IconButton(
+                      tooltip: 'Editar',
+                      icon: const Icon(Icons.edit_outlined, size: 20),
+                      onPressed: () => _openEditNas(n),
+                    ),
+                  ],
+                ],
               ),
             ),
           );
@@ -623,29 +740,47 @@ class _NetworkScreenState extends State<NetworkScreen> {
       );
     }
 
-    if (_postAuth.isEmpty) {
-      return const Center(child: Text('Nenhum registro de autenticação.'));
-    }
-    return ListView.separated(
-      itemCount: _postAuth.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (_, idx) {
-        final p = _postAuth[idx];
-        final accept = p['reply']?.toString().contains('Accept') == true;
-        return Card(
-          child: ListTile(
-            leading: Icon(
-              accept ? Icons.check_circle : Icons.cancel,
-              color: ErpTheme.accentForBrightness(
-                context,
-                accept ? const Color(0xFF059669) : const Color(0xFFDC2626),
-              ),
-            ),
-            title: Text('${p['username']} — ${p['reply']}'),
-            subtitle: Text('${p['callingStationId'] ?? '-'} • ${p['authDate']}'),
-          ),
-        );
-      },
+    final filteredPostAuth = query.isEmpty
+        ? _postAuth
+        : _postAuth.where((p) {
+            final user = p['username']?.toString().toLowerCase() ?? '';
+            final mac = p['callingStationId']?.toString().toLowerCase() ?? '';
+            final reply = p['reply']?.toString().toLowerCase() ?? '';
+            return user.contains(query) || mac.contains(query) || reply.contains(query);
+          }).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildNetworkSearchField(),
+        const SizedBox(height: 12),
+        Expanded(
+          child: filteredPostAuth.isEmpty
+              ? const Center(child: Text('Nenhum registro de autenticação.'))
+              : ListView.separated(
+                  itemCount: filteredPostAuth.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (_, idx) {
+                    final p = filteredPostAuth[idx];
+                    final accept = p['reply']?.toString().contains('Accept') == true;
+                    return Card(
+                      child: ListTile(
+                        leading: Icon(
+                          accept ? Icons.check_circle : Icons.cancel,
+                          color: ErpTheme.accentForBrightness(
+                            context,
+                            accept ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                          ),
+                        ),
+                        title: Text('${p['username']} — ${p['reply']}'),
+                        subtitle:
+                            Text('${p['callingStationId'] ?? '-'} • ${p['authDate']}'),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
     );
   }
 
@@ -725,7 +860,8 @@ class _NetworkScreenState extends State<NetworkScreen> {
     );
   }
 
-  Widget _buildCreateNasForm() {
+  Widget _buildNasForm() {
+    final isEdit = _editingNas != null;
     return SingleChildScrollView(
       child: Align(
         alignment: Alignment.topCenter,
@@ -747,9 +883,14 @@ class _NetworkScreenState extends State<NetworkScreen> {
                           tooltip: 'Voltar',
                         ),
                         const SizedBox(width: 4),
-                        const Text(
-                          'Novo Concentrador',
-                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                        Expanded(
+                          child: Text(
+                            isEdit ? 'Editar Concentrador' : 'Novo Concentrador',
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -767,17 +908,26 @@ class _NetworkScreenState extends State<NetworkScreen> {
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _nasIpCtrl,
-                      decoration: const InputDecoration(labelText: 'IP'),
+                      readOnly: isEdit,
+                      decoration: InputDecoration(
+                        labelText: 'IP',
+                        helperText: isEdit ? 'IP não pode ser alterado após o cadastro' : null,
+                      ),
                       validator: (v) =>
                           (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
                     ),
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _nasSecretCtrl,
-                      decoration: const InputDecoration(labelText: 'Secret'),
+                      decoration: InputDecoration(
+                        labelText: isEdit
+                            ? 'Novo Secret (deixe em branco para manter)'
+                            : 'Secret',
+                      ),
                       obscureText: true,
-                      validator: (v) =>
-                          (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                      validator: isEdit
+                          ? null
+                          : (v) => (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
                     ),
                     const SizedBox(height: 12),
                     Row(
@@ -803,6 +953,18 @@ class _NetworkScreenState extends State<NetworkScreen> {
                       controller: _nasDescCtrl,
                       decoration: const InputDecoration(labelText: 'Observação'),
                     ),
+                    if (isEdit) ...[
+                      const SizedBox(height: 8),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Concentrador ativo'),
+                        value: _nasActive,
+                        onChanged: (v) {
+                          setState(() => _nasActive = v);
+                          _syncGuard();
+                        },
+                      ),
+                    ],
                     const SizedBox(height: 20),
                     Row(
                       children: [
